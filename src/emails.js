@@ -1,0 +1,79 @@
+// Turns Gmail API messages into plain Email objects and builds the Gmail search.
+if (typeof require !== 'undefined') {
+  var { capText } = require('./text.js');
+}
+
+var EMAIL_BODY_MAX = 4000;
+
+// Phrases that confirmation emails usually contain. Tune on real emails (Task 14).
+function SEARCH_TERMS() {
+  return [
+    'thank you for applying',
+    'thanks for applying',
+    'your application',
+    'application received',
+    'application submitted',
+  ];
+}
+
+function headerValue(headers, name) {
+  const found = headers.find((h) => h.name.toLowerCase() === name.toLowerCase());
+  return found ? found.value : '';
+}
+
+// First part (searching nested parts) with this MIME type and some body data.
+function findPart(part, mimeType) {
+  if (part.mimeType === mimeType && part.body && part.body.data) return part;
+  for (const child of part.parts || []) {
+    const found = findPart(child, mimeType);
+    if (found) return found;
+  }
+  return null;
+}
+
+function htmlToText(html) {
+  return html
+    .replace(/<(script|style)[\s\S]*?<\/\1>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&amp;/g, '&')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+// `msg` is a Gmail API users.messages.get resource (format: full).
+// `decodeBase64Url` turns Gmail's base64url body data into text.
+function parseMessage(msg, decodeBase64Url) {
+  const headers = msg.payload.headers || [];
+  const plain = findPart(msg.payload, 'text/plain');
+  const html = findPart(msg.payload, 'text/html');
+  let body = '';
+  if (plain) {
+    body = decodeBase64Url(plain.body.data).trim();
+  } else if (html) {
+    body = htmlToText(decodeBase64Url(html.body.data));
+  }
+  return {
+    id: msg.id,
+    date: new Date(Number(msg.internalDate)),
+    from: headerValue(headers, 'From'),
+    subject: headerValue(headers, 'Subject'),
+    body: capText(body, EMAIL_BODY_MAX),
+    link: `https://mail.google.com/mail/u/0/#all/${msg.id}`,
+  };
+}
+
+// e.g. after:2026/09/01 -from:me ("thank you for applying" OR "your application")
+function buildSearchQuery(startDate, terms) {
+  const day = startDate.toISOString().slice(0, 10).replace(/-/g, '/');
+  const phrases = terms.map((term) => `"${term}"`).join(' OR ');
+  return `after:${day} -from:me (${phrases})`;
+}
+
+if (typeof module !== 'undefined') {
+  module.exports = { parseMessage, buildSearchQuery, SEARCH_TERMS };
+}
