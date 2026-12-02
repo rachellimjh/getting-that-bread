@@ -1,0 +1,9 @@
+{
+  "name": "getting-that-bread",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Logs job applications from Gmail confirmation emails into a Google Sheet",
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  }
+}
