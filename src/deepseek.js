@@ -1,11 +1,12 @@
-// DeepSeek client: a chat model for reading emails and pages. Search and fetch are added in Task 8.
+// DeepSeek client: a chat model for reading emails and pages, plus web search and page fetch.
 if (typeof require !== 'undefined') {
-  var { numberLines } = require('./text.js');
+  var { numberLines, capText } = require('./text.js');
   var { postJson } = require('./http.js');
 }
 
 var DEEPSEEK_BASE = 'https://api.deepseek.com';
 var MAX_PAGE_LINES = 600;
+var MAX_QUERY_LENGTH = 128;
 
 var EXTRACT_PROMPT =
   'You read a job application confirmation email. Reply only with json like ' +
@@ -67,7 +68,24 @@ function makeDeepSeek(http, key) {
     return { start, end };
   }
 
-  return { extractJob, pickDescriptionLines };
+  // Up to 10 search results as { title, url, summary }. The API allows queries of 128 characters.
+  function search(query) {
+    const reply = postJson(http, `${DEEPSEEK_BASE}/v1/tools/search`, key, {
+      query: capText(query, MAX_QUERY_LENGTH),
+      count: 10,
+    });
+    return (reply.results || [])
+      .filter((hit) => hit.url)
+      .map((hit) => ({ title: hit.title || '', url: hit.url, summary: hit.summary || hit.snippet || '' }));
+  }
+
+  // The page as Markdown text, or null if it is blocked (403), missing (404) or empty.
+  function fetchPage(url) {
+    const reply = postJson(http, `${DEEPSEEK_BASE}/v1/tools/fetch`, key, { url }, [403, 404]);
+    return reply && reply.content ? reply.content : null;
+  }
+
+  return { extractJob, pickDescriptionLines, search, fetchPage };
 }
 
 if (typeof module !== 'undefined') {

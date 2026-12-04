@@ -105,3 +105,68 @@ test('pickDescriptionLines sends at most 600 lines of a very long page', () => {
   assert.ok(!prompt.includes('601: line 601'));
   assert.equal(range, null);
 });
+
+const searchHit = (overrides = {}) => ({
+  title: 'Data Engineer - Acme',
+  url: 'https://jobs.example/acme/1',
+  snippet: 'Short snippet',
+  summary: 'Longer summary for a model to read',
+  content: '',
+  rerank_score: 2.5,
+  ...overrides,
+});
+
+test('search posts the query to the search API and maps each result', () => {
+  const { http, calls } = fakeHttp([jsonResponse({ results: [searchHit()] })]);
+  const results = makeDeepSeek(http, 'ds-key').search('Acme Data Engineer');
+  assert.equal(calls[0].url, 'https://api.deepseek.com/v1/tools/search');
+  assert.equal(calls[0].opts.headers.Authorization, 'Bearer ds-key');
+  assert.deepEqual(JSON.parse(calls[0].opts.body), { query: 'Acme Data Engineer', count: 10 });
+  assert.deepEqual(results, [
+    { title: 'Data Engineer - Acme', url: 'https://jobs.example/acme/1', summary: 'Longer summary for a model to read' },
+  ]);
+});
+
+test('search cuts a query longer than 128 characters instead of failing', () => {
+  const { http, calls } = fakeHttp([jsonResponse({ results: [] })]);
+  makeDeepSeek(http, 'k').search('x'.repeat(200));
+  assert.equal(JSON.parse(calls[0].opts.body).query.length, 128);
+});
+
+test('search returns an empty list when nothing matches', () => {
+  for (const reply of [{ results: [] }, {}]) {
+    const { http } = fakeHttp([jsonResponse(reply)]);
+    assert.deepEqual(makeDeepSeek(http, 'k').search('anything'), []);
+  }
+});
+
+test('search uses the snippet when a result has no summary and skips results without a URL', () => {
+  const { http } = fakeHttp([
+    jsonResponse({ results: [searchHit({ summary: '' }), searchHit({ url: '' }), searchHit({ url: undefined })] }),
+  ]);
+  const results = makeDeepSeek(http, 'k').search('q');
+  assert.equal(results.length, 1);
+  assert.equal(results[0].summary, 'Short snippet');
+});
+
+test('fetchPage posts the URL to the fetch API and returns the page text', () => {
+  const { http, calls } = fakeHttp([jsonResponse({ title: 'Data Engineer', content: '# Data Engineer\nBuild things' })]);
+  const page = makeDeepSeek(http, 'ds-key').fetchPage('https://jobs.example/acme/1');
+  assert.equal(calls[0].url, 'https://api.deepseek.com/v1/tools/fetch');
+  assert.deepEqual(JSON.parse(calls[0].opts.body), { url: 'https://jobs.example/acme/1' });
+  assert.equal(page, '# Data Engineer\nBuild things');
+});
+
+test('fetchPage returns null for a page that is blocked, missing or empty', () => {
+  for (const response of [{ status: 403, text: '' }, { status: 404, text: '' }, jsonResponse({ title: '', content: '' })]) {
+    const { http } = fakeHttp([response]);
+    assert.equal(makeDeepSeek(http, 'k').fetchPage('https://jobs.example/x'), null);
+  }
+});
+
+test('search and fetchPage pass a fatal error such as no balance up to the caller', () => {
+  const search = fakeHttp([{ status: 402, text: '' }]);
+  assert.throws(() => makeDeepSeek(search.http, 'k').search('q'), (e) => e.kind === 'fatal');
+  const fetch = fakeHttp([{ status: 402, text: '' }]);
+  assert.throws(() => makeDeepSeek(fetch.http, 'k').fetchPage('https://jobs.example/x'), (e) => e.kind === 'fatal');
+});
