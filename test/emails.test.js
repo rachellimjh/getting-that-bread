@@ -2,9 +2,11 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { parseMessage, buildSearchQuery, SEARCH_TERMS } = require('../src/emails.js');
 
-// Gmail sends bodies base64url-encoded. Node's Buffer stands in for Apps Script's decoder.
-const encode = (text) => Buffer.from(text, 'utf8').toString('base64url');
-const decode = (data) => Buffer.from(data, 'base64url').toString('utf8');
+// Apps Script's Gmail service gives each body as an array of signed bytes (-128 to 127), already
+// decoded: not base64 text. (Found on real emails; the Gmail web API differs.) Node's Buffer stands
+// in for Apps Script's Utilities.newBlob(bytes).getDataAsString().
+const encode = (text) => Array.from(Buffer.from(text, 'utf8'), (byte) => (byte > 127 ? byte - 256 : byte));
+const decode = (bytes) => Buffer.from(bytes.map((byte) => byte & 255)).toString('utf8');
 
 const headers = [
   { name: 'From', value: 'Careers <jobs@acme.example>' },
@@ -66,6 +68,17 @@ test('parseMessage turns an HTML-only email into readable text', () => {
     decode,
   );
   assert.equal(email.body, 'Thanks & welcome Role: Data Engineer');
+});
+
+test('parseMessage keeps accented and non-Latin characters intact', () => {
+  const text = 'Café – 日本語 engineer';
+  const email = parseMessage(message({ mimeType: 'text/plain', body: { data: encode(text) } }), decode);
+  assert.equal(email.body, text);
+});
+
+test('parseMessage says what it got when body data is not an array of bytes', () => {
+  const asBase64Text = message({ mimeType: 'text/plain', body: { data: 'SGVsbG8' } });
+  assert.throws(() => parseMessage(asBase64Text, decode), /type string; expected an array of bytes/);
 });
 
 test('parseMessage cuts a long body to 4,000 characters', () => {

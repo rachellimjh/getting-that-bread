@@ -45,8 +45,9 @@ function appendRow(sheet, map, fields) {
   sheet.getRange(row, map['Date Applied'] + 1).setNumberFormat('d/m/yyyy');
 }
 
-function decodeBase64Url(data) {
-  return Utilities.newBlob(Utilities.base64DecodeWebSafe(data)).getDataAsString();
+// Gmail's body data arrives as already-decoded bytes (an array), so no base64 step is needed.
+function bytesToText(bytes) {
+  return Utilities.newBlob(bytes).getDataAsString();
 }
 
 // Gmail messages that look like confirmations, not handled yet, oldest first.
@@ -62,7 +63,7 @@ function fetchEmails(settings, processed) {
   // Gmail lists newest first. Take the oldest unhandled ones, so a long backlog is worked off in order.
   const pending = ids.filter((id) => !processed.has(id)).reverse().slice(0, MAX_EMAILS_PER_RUN);
   return pending
-    .map((id) => parseMessage(Gmail.Users.Messages.get('me', id, { format: 'full' }), decodeBase64Url))
+    .map((id) => parseMessage(Gmail.Users.Messages.get('me', id, { format: 'full' }), bytesToText))
     .sort((a, b) => a.date - b.date);
 }
 

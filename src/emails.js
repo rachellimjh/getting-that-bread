@@ -45,17 +45,26 @@ function htmlToText(html) {
     .trim();
 }
 
-// `msg` is a Gmail API users.messages.get resource (format: full).
-// `decodeBase64Url` turns Gmail's base64url body data into text.
-function parseMessage(msg, decodeBase64Url) {
+// Apps Script's Gmail service gives a body's data as an array of signed bytes, already decoded
+// (not base64 text as the Gmail web API does). `bytesToText` turns those bytes into a string.
+function bodyText(part, bytesToText) {
+  const data = part.body.data;
+  if (!Array.isArray(data)) {
+    throw new Error(`Gmail gave message body data of type ${typeof data}; expected an array of bytes.`);
+  }
+  return bytesToText(data);
+}
+
+// `msg` is a Gmail users.messages.get result (format: full) from Apps Script's Gmail service.
+function parseMessage(msg, bytesToText) {
   const headers = msg.payload.headers || [];
   const plain = findPart(msg.payload, 'text/plain');
   const html = findPart(msg.payload, 'text/html');
   let body = '';
   if (plain) {
-    body = decodeBase64Url(plain.body.data).trim();
+    body = bodyText(plain, bytesToText).trim();
   } else if (html) {
-    body = htmlToText(decodeBase64Url(html.body.data));
+    body = htmlToText(bodyText(html, bytesToText));
   }
   return {
     id: msg.id,
