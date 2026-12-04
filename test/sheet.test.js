@@ -2,9 +2,9 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const {
   REQUIRED_HEADERS,
-  NEW_HEADERS,
   mapHeaders,
-  missingNewHeaders,
+  missingHeaders,
+  headerCount,
   buildRow,
   findDuplicate,
   findCompanyRow,
@@ -28,8 +28,7 @@ const fields = (overrides = {}) => ({
   ...overrides,
 });
 
-test('the header lists match the design', () => {
-  assert.deepEqual(NEW_HEADERS(), ['Needs Check', 'Email Link']);
+test('the required headers match the design', () => {
   assert.deepEqual(REQUIRED_HEADERS(), [
     'Date Applied', 'URL', 'Position', 'Company', 'Job Description', 'Status', 'Needs Check', 'Email Link',
   ]);
@@ -54,10 +53,31 @@ test('mapHeaders names the header that is missing', () => {
   assert.throws(() => mapHeaders(HEADER_ROW.filter((h) => h !== 'Needs Check')), /Needs Check/);
 });
 
-test('missingNewHeaders lists only the new columns that are absent', () => {
-  assert.deepEqual(missingNewHeaders(HEADER_ROW.slice(0, 9)), ['Needs Check', 'Email Link']);
-  assert.deepEqual(missingNewHeaders(HEADER_ROW), []);
-  assert.deepEqual(missingNewHeaders([...HEADER_ROW.slice(0, 9), ' needs check ']), ['Email Link']);
+test('mapHeaders tells the user to run setup', () => {
+  assert.throws(() => mapHeaders(HEADER_ROW.filter((h) => h !== 'Status')), /Status.*setup/);
+});
+
+test('missingHeaders lists every required header for a brand-new, empty tab', () => {
+  assert.deepEqual(missingHeaders([]), REQUIRED_HEADERS());
+  assert.deepEqual(missingHeaders(['']), REQUIRED_HEADERS());
+});
+
+test('missingHeaders lists only what an existing tab lacks, and nothing for a complete one', () => {
+  assert.deepEqual(missingHeaders(HEADER_ROW.slice(0, 9)), ['Needs Check', 'Email Link']);
+  assert.deepEqual(missingHeaders(['Date Applied', 'URL', 'Position', 'Company']), ['Job Description', 'Status', 'Needs Check', 'Email Link']);
+  assert.deepEqual(missingHeaders(HEADER_ROW), []);
+});
+
+test('missingHeaders ignores case and stray spaces, and extra columns of the owner\'s', () => {
+  assert.deepEqual(missingHeaders([...HEADER_ROW.slice(0, 9), ' needs check ']), ['Email Link']);
+  assert.deepEqual(missingHeaders([...HEADER_ROW, 'Interview Date']), []);
+});
+
+test('headerCount is the position of the last non-empty header, so new ones go after it', () => {
+  assert.equal(headerCount([]), 0);
+  assert.equal(headerCount(['']), 0);
+  assert.equal(headerCount(HEADER_ROW.slice(0, 9)), 9);
+  assert.equal(headerCount(['A', '', 'B', '', '']), 3);
 });
 
 test('buildRow puts each value in its column and leaves the owner\'s columns empty', () => {

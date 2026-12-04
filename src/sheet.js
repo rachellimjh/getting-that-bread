@@ -9,11 +9,6 @@ function REQUIRED_HEADERS() {
   return ['Date Applied', 'URL', 'Position', 'Company', 'Job Description', 'Status', 'Needs Check', 'Email Link'];
 }
 
-// Columns the script adds itself when they are missing.
-function NEW_HEADERS() {
-  return ['Needs Check', 'Email Link'];
-}
-
 function headerIndexes(headerRow) {
   const indexes = {};
   headerRow.forEach((header, i) => {
@@ -34,14 +29,25 @@ function mapHeaders(headerRow) {
     else map[header] = index;
   }
   if (missing.length) {
-    throw new Error(`The sheet is missing these column headers in row 1: ${missing.join(', ')}.`);
+    throw new Error(`The sheet is missing these column headers in row 1: ${missing.join(', ')}. Run setup() to add them.`);
   }
   return map;
 }
 
-function missingNewHeaders(headerRow) {
+// The required headers row 1 does not have yet, in the order a new tab should have them.
+// Columns of the owner's own (Salary, Comments...) are neither required nor touched.
+function missingHeaders(headerRow) {
   const indexes = headerIndexes(headerRow);
-  return NEW_HEADERS().filter((header) => !(header.toLowerCase() in indexes));
+  return REQUIRED_HEADERS().filter((header) => !(header.toLowerCase() in indexes));
+}
+
+// Position (1-based) of the last non-empty header, 0 for an empty row. New headers go after it.
+function headerCount(headerRow) {
+  let count = 0;
+  headerRow.forEach((header, i) => {
+    if (String(header).trim()) count = i + 1;
+  });
+  return count;
 }
 
 // Row of cell values. Columns the script does not write (Salary, Comments...) stay ''.
@@ -83,9 +89,9 @@ function findCompanyRow(rows, company) {
 if (typeof module !== 'undefined') {
   module.exports = {
     REQUIRED_HEADERS,
-    NEW_HEADERS,
     mapHeaders,
-    missingNewHeaders,
+    missingHeaders,
+    headerCount,
     buildRow,
     findDuplicate,
     findCompanyRow,

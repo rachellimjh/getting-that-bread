@@ -13,7 +13,7 @@ function scriptSettings() {
 
 function findTab(spreadsheet, tabName) {
   const sheet = spreadsheet.getSheetByName(tabName);
-  if (!sheet) throw new Error(`There is no tab named "${tabName}". Check the TAB_NAME setting.`);
+  if (!sheet) throw new Error(`There is no tab named "${tabName}". Check TAB_NAME, or run setup() to create it.`);
   return sheet;
 }
 
@@ -122,19 +122,27 @@ function makeHttp() {
   };
 }
 
-// Run once by hand: adds the two new columns and the hidden _log tab, and checks the other headers.
+// Run once by hand. Creates the tab named in TAB_NAME if there is none, adds any required column
+// that is missing after the last existing header (a new tab gets all of them), and creates the hidden
+// _log tab. Nothing that is already there is changed. Safe to run again.
 function setup() {
   const settings = scriptSettings();
   const spreadsheet = SpreadsheetApp.getActiveSpreadsheet();
-  const sheet = findTab(spreadsheet, settings.tabName);
+  let sheet = spreadsheet.getSheetByName(settings.tabName);
+  const createdTab = !sheet;
+  if (createdTab) sheet = spreadsheet.insertSheet(settings.tabName);
 
   const headerRow = readHeaderRow(sheet);
-  const added = missingNewHeaders(headerRow);
+  const added = missingHeaders(headerRow);
+  const firstNewColumn = headerCount(headerRow) + 1;
   added.forEach((header, i) => {
-    growColumnsTo(sheet, headerRow.length + 1 + i);
-    sheet.getRange(1, headerRow.length + 1 + i).setValue(header);
+    growColumnsTo(sheet, firstNewColumn + i);
+    sheet.getRange(1, firstNewColumn + i).setValue(header);
   });
-  mapHeaders(readHeaderRow(sheet)); // throws, naming any other missing header
+  if (createdTab) {
+    sheet.getRange(1, 1, 1, added.length).setFontWeight('bold');
+    sheet.setFrozenRows(1);
+  }
 
   let createdLog = false;
   if (!spreadsheet.getSheetByName(LOG_TAB_NAME)) {
@@ -144,7 +152,8 @@ function setup() {
     createdLog = true;
   }
   console.log(
-    `Setup done. Added columns: ${added.join(', ') || 'none'}. ` +
+    `Setup done. Tab "${settings.tabName}": ${createdTab ? 'created' : 'already there'}. ` +
+      `Added columns: ${added.join(', ') || 'none'}. ` +
       `Log tab: ${createdLog ? 'created and hidden' : 'already there'}.`,
   );
 }

@@ -71,7 +71,7 @@ The script finds columns by the header names in row 1. Existing headers were che
 | Needs Check **(new, proposed)** | Blank, or the reasons the row needs a look |
 | Email Link **(new, proposed)** | Link to the confirmation email in Gmail |
 
-A setup step adds the two new columns at the end if missing. Any other missing header stops the run with a clear error. Existing rows are never changed, including older dates that are formatted differently. New rows go after the last filled row.
+The setup step creates the tab named in `TAB_NAME` if it does not exist, and adds any missing required header after the last existing one (a new tab gets all eight, in the order above). It never changes what is already there, so it is safe to run again. If a header is still missing when a run starts, the run stops with a clear error that points at setup. Existing rows are never changed, including older dates that are formatted differently. New rows go after the last filled row.
 
 All text from emails and web pages is stored as plain text, never as a formula.
 

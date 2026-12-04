@@ -18,7 +18,7 @@ Existing rows and columns are not touched.
 
 ## Set up
 
-You need a tab with these headers in row 1: `Date Applied`, `URL`, `Position`, `Company`, `Job Description`, `Status`. You also need a DeepSeek API key (with a little balance), a TypeSafe API key (console.typesafe.ai) and Node.js 22.
+You need a DeepSeek API key (with a little balance), a TypeSafe API key (console.typesafe.ai) and Node.js 22. You don't have to prepare a tab: setup creates it, or adds any missing columns to one you already have.
 
 1. In your sheet, open **Extensions > Apps Script**, then **Project Settings** and copy the Script ID.
 2. Run `npm install -g @google/clasp`, turn on the Apps Script API at script.google.com/home/usersettings, then run `clasp login`.
@@ -28,11 +28,11 @@ You need a tab with these headers in row 1: `Date Applied`, `URL`, `Position`, `
    | Property | Value |
    |---|---|
    | `DEEPSEEK_API_KEY`, `TYPESAFE_API_KEY` | Your keys. Never commit them. |
-   | `TAB_NAME` | Exact name of your applications tab |
+   | `TAB_NAME` | Name of your applications tab (created if it doesn't exist) |
    | `START_DATE` | `YYYY-MM-DD`, earlier emails are ignored |
    | `PREVIEW` | `true` to test, `false` for real |
 
-5. In `main.gs`, run `setup` once and approve the permissions (read your email, this one spreadsheet, external services). Google's "unverified app" warning is normal for your own script. It adds the `Needs Check` and `Email Link` columns and a hidden `_log` tab.
+5. In `main.gs`, run `setup` once and approve the permissions (read your email, this one spreadsheet, external services). Google's "unverified app" warning is normal for your own script. It creates the tab if there isn't one, adds any of these columns that are missing without touching the ones you have (`Date Applied`, `URL`, `Position`, `Company`, `Job Description`, `Status`, `Needs Check`, `Email Link`), and adds a hidden `_log` tab.
 6. Run `run` with `PREVIEW` on. It records its decisions in `_log` (unhide it under **View > Hidden sheets**) and leaves your tab alone. When they look right, set `PREVIEW` to `false`, run once more, then add a daily trigger: **Triggers > Add Trigger > `run` > Time-driven > Day timer**.
 
 ## Needs Check
