@@ -83,6 +83,12 @@ function buildSearchQuery(startDate, terms) {
   return `after:${day} -from:me (${phrases})`;
 }
 
+// The Gmail message ID inside a link made by parseMessage, or null if the text is not such a link.
+function emailIdFromLink(link) {
+  const match = /#all\/([A-Za-z0-9]+)$/.exec(String(link || ''));
+  return match ? match[1] : null;
+}
+
 if (typeof module !== 'undefined') {
-  module.exports = { parseMessage, buildSearchQuery, SEARCH_TERMS };
+  module.exports = { parseMessage, buildSearchQuery, SEARCH_TERMS, emailIdFromLink };
 }

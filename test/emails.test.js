@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { parseMessage, buildSearchQuery, SEARCH_TERMS } = require('../src/emails.js');
+const { parseMessage, buildSearchQuery, SEARCH_TERMS, emailIdFromLink } = require('../src/emails.js');
 
 // Apps Script's Gmail service gives each body as an array of signed bytes (-128 to 127), already
 // decoded: not base64 text. (Found on real emails; the Gmail web API differs.) Node's Buffer stands
@@ -100,5 +100,19 @@ test('SEARCH_TERMS includes the usual confirmation phrases', () => {
   const terms = SEARCH_TERMS();
   for (const phrase of ['thank you for applying', 'thanks for applying', 'your application', 'application received', 'application submitted']) {
     assert.ok(terms.includes(phrase), phrase);
+  }
+});
+
+test('emailIdFromLink reads the message ID back out of the link parseMessage makes', () => {
+  const email = parseMessage(
+    message({ mimeType: 'text/plain', body: { data: encode('hi') } }),
+    decode,
+  );
+  assert.equal(emailIdFromLink(email.link), 'abc123');
+});
+
+test('emailIdFromLink gives null for anything that is not such a link', () => {
+  for (const value of ['', null, undefined, 'not a link', 'https://example.com/#all/']) {
+    assert.equal(emailIdFromLink(value), null, String(value));
   }
 });

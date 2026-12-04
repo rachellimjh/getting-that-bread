@@ -2,7 +2,9 @@
 // it is checked by running it (see the plan, Tasks 13 to 15). Run setup() once, then run().
 
 var LOG_TAB_NAME = '_log';
-var RUN_TIME_BUDGET_MS = 5 * 60 * 1000; // Apps Script stops a run at 6 minutes
+// Apps Script stops a run at 6 minutes. The budget only decides when to START an email, and one email
+// can take a minute or more of web calls, so stop starting new ones with two minutes to spare.
+var RUN_TIME_BUDGET_MS = 4 * 60 * 1000;
 var MAX_EMAILS_PER_RUN = 50;
 
 function scriptSettings() {
@@ -37,12 +39,44 @@ function readLogRows(log) {
   return log.getRange(2, 1, lastRow - 1, LOG_HEADERS().length).getValues();
 }
 
+// Writing past the end of a sheet's grid is an error, so add rows or columns when it is full.
+function growRowsTo(sheet, row) {
+  const missing = row - sheet.getMaxRows();
+  if (missing > 0) sheet.insertRowsAfter(sheet.getMaxRows(), missing);
+}
+
+function growColumnsTo(sheet, column) {
+  const missing = column - sheet.getMaxColumns();
+  if (missing > 0) sheet.insertColumnsAfter(sheet.getMaxColumns(), missing);
+}
+
 // Add one row below the last filled row. Only the cells of this row are written.
 function appendRow(sheet, map, fields) {
   const values = buildRow(map, fields);
   const row = sheet.getLastRow() + 1;
+  growRowsTo(sheet, row);
   sheet.getRange(row, 1, 1, values.length).setValues([values]);
   sheet.getRange(row, map['Date Applied'] + 1).setNumberFormat('d/m/yyyy');
+}
+
+// Add a log row. The message ID cell is set to plain text first: Sheets would otherwise turn an ID of
+// all digits into a number, or one like 18e4... into scientific notation, and the email would never
+// be recognised as handled.
+function appendLogRow(log, values) {
+  const row = log.getLastRow() + 1;
+  growRowsTo(log, row);
+  log.getRange(row, 1).setNumberFormat('@');
+  log.getRange(row, 1, 1, values.length).setValues([values]);
+}
+
+// The Email Link of every row, used to spot emails that already have a row in the sheet.
+function readEmailLinks(sheet, map) {
+  const lastRow = sheet.getLastRow();
+  if (lastRow < 2) return [];
+  return sheet
+    .getRange(2, map['Email Link'] + 1, lastRow - 1, 1)
+    .getValues()
+    .map((row) => String(row[0]));
 }
 
 // Gmail's body data arrives as already-decoded bytes (an array), so no base64 step is needed.
@@ -96,7 +130,10 @@ function setup() {
 
   const headerRow = readHeaderRow(sheet);
   const added = missingNewHeaders(headerRow);
-  added.forEach((header, i) => sheet.getRange(1, headerRow.length + 1 + i).setValue(header));
+  added.forEach((header, i) => {
+    growColumnsTo(sheet, headerRow.length + 1 + i);
+    sheet.getRange(1, headerRow.length + 1 + i).setValue(header);
+  });
   mapHeaders(readHeaderRow(sheet)); // throws, naming any other missing header
 
   let createdLog = false;
@@ -122,7 +159,7 @@ function run() {
   if (!log) throw new Error('The _log tab is missing. Run setup() first.');
 
   const map = mapHeaders(readHeaderRow(sheet));
-  const processed = processedIds(readLogRows(log));
+  const processed = processedIds(readLogRows(log), readEmailLinks(sheet, map));
   const http = makeHttp();
   const services = {
     jev: makeJev(http, settings.typesafeKey),
@@ -136,7 +173,7 @@ function run() {
     nextRow: sheet.getLastRow() + 1,
     process: (email, existingRows) => processEmail(email, Object.assign({ existingRows }, services)),
     writeRow: (fields) => appendRow(sheet, map, fields),
-    writeLog: (entry, preview) => log.appendRow(buildLogRow(entry, preview)),
+    writeLog: (entry, preview) => appendLogRow(log, buildLogRow(entry, preview)),
     now: () => Date.now(),
     deadline: startedAt + RUN_TIME_BUDGET_MS,
     preview: settings.preview,

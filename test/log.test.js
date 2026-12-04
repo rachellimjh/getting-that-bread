@@ -59,3 +59,14 @@ test('processedIds counts real added and skipped emails but not retries or previ
   ];
   assert.deepEqual([...processedIds(rows)].sort(), ['added-real', 'skipped-real']);
 });
+
+test('processedIds copes with a message ID that Sheets stored as a number', () => {
+  // Rows as Sheets returns them: an all-digit ID comes back as a number, not text.
+  const rows = [[1234567890123456, new Date('2026-11-25'), 'subject', '', '', '', 'added', 'added', '']];
+  assert.ok(processedIds(rows).has('1234567890123456'));
+});
+
+test('processedIds also counts an email that already has a row in the sheet, found by its Email Link', () => {
+  const links = ['https://mail.google.com/mail/u/0/#all/m9', '', 'not a link'];
+  assert.deepEqual([...processedIds([], links)], ['m9']);
+});
