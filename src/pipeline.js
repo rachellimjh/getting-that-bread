@@ -2,7 +2,7 @@
 // { jev, deepseek, existingRows } (see makeJev, makeDeepSeek, findDuplicate).
 if (typeof require !== 'undefined') {
   var { thresholds } = require('./settings.js');
-  var { findDuplicate } = require('./sheet.js');
+  var { findDuplicate, findCompanyRow } = require('./sheet.js');
   var { selectLines } = require('./text.js');
 }
 
@@ -46,7 +46,12 @@ function processEmail(email, deps) {
   const job = deps.deepseek.extractJob(email);
   if (!job.company) flags.push('company missing');
   if (!job.title) flags.push('title missing');
-  if (!job.company || !job.title) return addRow(email, job, '', '', flags);
+  if (!job.company || !job.title) {
+    // Without a title a duplicate cannot be ruled in or out, so still add the row, with a pointer.
+    const companyRow = job.company ? findCompanyRow(deps.existingRows, job.company) : null;
+    if (companyRow) flags.push(`company already in the sheet (row ${companyRow})`);
+    return addRow(email, job, '', '', flags);
+  }
 
   const duplicate = findDuplicate(deps.existingRows, job.company, job.title);
   if (duplicate && duplicate.kind === 'exact') {

@@ -84,6 +84,7 @@ All text from emails and web pages is stored as plain text, never as a formula.
 | Jev is confident it is not a confirmation | No row; recorded in the log |
 | Jev is unsure it is a confirmation | Row added and flagged |
 | Company or title missing from the email | Row with what is known, flagged; no search |
+| Title missing and the company is already in the sheet | Same row, also flagged `company already in the sheet (row N)`; never skipped, since a duplicate cannot be ruled in or out |
 | No matching posting, or Jev unsure of the match | Row without URL and description, flagged |
 | Page cannot be read | Row with URL, no description, flagged |
 | Same company and title already in the sheet (ignoring case and spacing) | No row; recorded in the log |

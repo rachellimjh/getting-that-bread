@@ -96,6 +96,25 @@ test('processEmail flags a missing title and does not search', () => {
   }
 });
 
+test('processEmail still adds a missing-title row, but flags that the company is already in the sheet', () => {
+  const { deps, calls } = makeDeps({
+    deepseek: { extractJob: () => ({ company: 'Acme', title: null }) },
+    existingRows: [{ row: 7, company: 'ACME', title: 'Software Engineer' }],
+  });
+  const outcome = processEmail(email, deps);
+  assert.equal(outcome.action, 'add');
+  assert.equal(outcome.fields.needsCheck, 'title missing; company already in the sheet (row 7)');
+  assert.ok(!ran(calls, 'search'));
+});
+
+test('processEmail does not look for the company in the sheet when the company itself is missing', () => {
+  const { deps } = makeDeps({
+    deepseek: { extractJob: () => ({ company: null, title: 'Data Engineer' }) },
+    existingRows: [{ row: 7, company: 'Acme', title: 'Software Engineer' }],
+  });
+  assert.equal(processEmail(email, deps).fields.needsCheck, 'company missing');
+});
+
 test('processEmail flags a missing company, and both when both are missing', () => {
   const noCompany = makeDeps({ deepseek: { extractJob: () => ({ company: null, title: 'Data Engineer' }) } });
   assert.equal(processEmail(email, noCompany.deps).fields.needsCheck, 'company missing');

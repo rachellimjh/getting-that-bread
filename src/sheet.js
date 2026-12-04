@@ -72,6 +72,22 @@ function findDuplicate(rows, company, title) {
   return possible;
 }
 
+// Row number of the first existing row for this company, or null. Used when an email names no title.
+function findCompanyRow(rows, company) {
+  const wanted = normalizeName(company);
+  if (!wanted) return null;
+  const found = rows.find((existing) => normalizeName(existing.company) === wanted);
+  return found ? found.row : null;
+}
+
 if (typeof module !== 'undefined') {
-  module.exports = { REQUIRED_HEADERS, NEW_HEADERS, mapHeaders, missingNewHeaders, buildRow, findDuplicate };
+  module.exports = {
+    REQUIRED_HEADERS,
+    NEW_HEADERS,
+    mapHeaders,
+    missingNewHeaders,
+    buildRow,
+    findDuplicate,
+    findCompanyRow,
+  };
 }

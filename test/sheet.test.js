@@ -7,6 +7,7 @@ const {
   missingNewHeaders,
   buildRow,
   findDuplicate,
+  findCompanyRow,
 } = require('../src/sheet.js');
 
 // The sheet's real header order once the two new columns have been added.
@@ -125,4 +126,18 @@ test('findDuplicate returns null for a different company or an unknown company o
 test('findDuplicate does not treat punctuation-only names as matching blank sheet rows', () => {
   const withBlank = [{ row: 5, company: '', title: '' }];
   assert.equal(findDuplicate(withBlank, '---', '---'), null);
+});
+
+test('findCompanyRow returns the first row for the company, ignoring case and punctuation', () => {
+  const sameCompany = [
+    { row: 3, company: 'BCG', title: 'Engineer' },
+    { row: 4, company: 'BCG', title: 'Scientist' },
+  ];
+  assert.equal(findCompanyRow(sameCompany, ' bcg.'), 3);
+});
+
+test('findCompanyRow returns null for another company, no company, or a blank sheet row', () => {
+  assert.equal(findCompanyRow(rows, 'OpenAI'), null);
+  assert.equal(findCompanyRow(rows, null), null);
+  assert.equal(findCompanyRow([{ row: 5, company: '', title: '' }], '---'), null);
 });
