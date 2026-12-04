@@ -78,6 +78,48 @@ function processEmail(email, deps) {
   return addRow(email, job, url, selectLines(lines, range.start, range.end), flags);
 }
 
+// Handle a list of emails, oldest first, until the deadline. `process(email, existingRows)` returns
+// an Outcome (normally processEmail with its services). Rows added here join `existingRows` at once,
+// so a second email for the same application is caught as a duplicate, in preview mode too.
+// A retryable error is logged and the email left for the next run; any other error stops the run.
+function runBatch(args) {
+  const { emails, processed, existingRows, process, writeRow, writeLog, now, deadline, preview } = args;
+  let nextRow = args.nextRow;
+  const summary = { added: 0, skipped: 0, retried: 0, stoppedEarly: false };
+
+  for (const email of emails) {
+    if (processed.has(email.id)) continue;
+    if (now() >= deadline) {
+      summary.stoppedEarly = true;
+      break;
+    }
+
+    const entry = { id: email.id, date: email.date, subject: email.subject, company: null, title: null, url: '' };
+    let outcome;
+    try {
+      outcome = process(email, existingRows);
+    } catch (error) {
+      if (error.kind !== 'retryable') throw error;
+      writeLog({ ...entry, outcome: 'retry', reason: error.message }, preview);
+      summary.retried++;
+      continue;
+    }
+
+    entry.company = outcome.job.company;
+    entry.title = outcome.job.title;
+    if (outcome.action === 'add') {
+      if (!preview) writeRow(outcome.fields);
+      existingRows.push({ row: nextRow++, company: outcome.job.company, title: outcome.job.title });
+      writeLog({ ...entry, url: outcome.fields.url, outcome: 'added', reason: outcome.reason }, preview);
+      summary.added++;
+    } else {
+      writeLog({ ...entry, outcome: 'skipped', reason: outcome.reason }, preview);
+      summary.skipped++;
+    }
+  }
+  return summary;
+}
+
 if (typeof module !== 'undefined') {
-  module.exports = { processEmail };
+  module.exports = { processEmail, runBatch };
 }

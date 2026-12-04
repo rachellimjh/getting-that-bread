@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { processEmail } = require('../src/pipeline.js');
+const { processEmail, runBatch } = require('../src/pipeline.js');
 const { fail } = require('../src/http.js');
 
 const email = {
@@ -167,4 +167,146 @@ test('processEmail passes errors from the services up unchanged', () => {
   const fatal = fail('fatal', 'no balance');
   const second = makeDeps({ deepseek: { search: () => { throw fatal; } } });
   assert.throws(() => processEmail(email, second.deps), (e) => e === fatal);
+});
+
+// ---- runBatch ----
+
+const emailWith = (id) => ({ ...email, id, link: `https://mail.google.com/mail/u/0/#all/${id}` });
+
+const addOutcome = () => ({
+  action: 'add',
+  reason: 'added',
+  fields: { url: 'https://jobs.example/1', position: 'Data Engineer', company: 'Acme' },
+  job: { company: 'Acme', title: 'Data Engineer' },
+});
+
+// Runs runBatch with recording fakes. `process` is the only thing most tests change.
+function batch(overrides = {}) {
+  const rows = [];
+  const logs = [];
+  const args = {
+    emails: [emailWith('m1')],
+    processed: new Set(),
+    existingRows: [],
+    nextRow: 15,
+    process: () => addOutcome(),
+    writeRow: (fields) => rows.push(fields),
+    writeLog: (entry, preview) => logs.push({ entry, preview }),
+    now: () => 0,
+    deadline: 1000,
+    preview: false,
+    ...overrides,
+  };
+  return { args, rows, logs, run: () => runBatch(args) };
+}
+
+test('runBatch does not process emails that were already handled', () => {
+  const seen = [];
+  const { run } = batch({
+    emails: [emailWith('m1'), emailWith('m2')],
+    processed: new Set(['m1']),
+    process: (e) => (seen.push(e.id), addOutcome()),
+  });
+  run();
+  assert.deepEqual(seen, ['m2']);
+});
+
+test('runBatch writes the row and a log entry for an added email, and remembers it for duplicate checks', () => {
+  const { args, rows, logs, run } = batch();
+  const summary = run();
+  assert.deepEqual(summary, { added: 1, skipped: 0, retried: 0, stoppedEarly: false });
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].company, 'Acme');
+  assert.equal(logs.length, 1);
+  assert.equal(logs[0].preview, false);
+  assert.deepEqual(logs[0].entry, {
+    id: 'm1',
+    date: email.date,
+    subject: email.subject,
+    company: 'Acme',
+    title: 'Data Engineer',
+    url: 'https://jobs.example/1',
+    outcome: 'added',
+    reason: 'added',
+  });
+  assert.deepEqual(args.existingRows, [{ row: 15, company: 'Acme', title: 'Data Engineer' }]);
+});
+
+test('runBatch only logs a skipped email', () => {
+  const { rows, logs, run } = batch({
+    process: () => ({ action: 'skip', reason: 'duplicate of row 3', fields: null, job: { company: 'Acme', title: 'Data Engineer' } }),
+  });
+  assert.deepEqual(run(), { added: 0, skipped: 1, retried: 0, stoppedEarly: false });
+  assert.equal(rows.length, 0);
+  assert.equal(logs[0].entry.outcome, 'skipped');
+  assert.equal(logs[0].entry.reason, 'duplicate of row 3');
+  assert.equal(logs[0].entry.url, '');
+});
+
+test('runBatch in preview mode logs but never writes a row, and still tracks the would-be row', () => {
+  const { args, rows, logs, run } = batch({ preview: true });
+  run();
+  assert.equal(rows.length, 0);
+  assert.equal(logs[0].preview, true);
+  assert.equal(logs[0].entry.outcome, 'added');
+  assert.deepEqual(args.existingRows, [{ row: 15, company: 'Acme', title: 'Data Engineer' }]);
+});
+
+test('runBatch logs a retryable error as a retry and carries on with the next email', () => {
+  const { logs, run } = batch({
+    emails: [emailWith('m1'), emailWith('m2')],
+    process: (e) => {
+      if (e.id === 'm1') throw fail('retryable', 'rate limited');
+      return addOutcome();
+    },
+  });
+  assert.deepEqual(run(), { added: 1, skipped: 0, retried: 1, stoppedEarly: false });
+  assert.equal(logs[0].entry.outcome, 'retry');
+  assert.equal(logs[0].entry.reason, 'rate limited');
+  assert.equal(logs[1].entry.outcome, 'added');
+});
+
+test('runBatch stops the run on a fatal error or an unexpected one, logging nothing for that email', () => {
+  for (const error of [fail('fatal', 'no balance'), new Error('bug')]) {
+    const { logs, run } = batch({
+      emails: [emailWith('m1'), emailWith('m2')],
+      process: () => {
+        throw error;
+      },
+    });
+    assert.throws(run, (e) => e === error);
+    assert.equal(logs.length, 0);
+  }
+});
+
+test('runBatch stops before starting an email once the deadline has passed', () => {
+  const seen = [];
+  let checks = 0;
+  const { run } = batch({
+    emails: [emailWith('m1'), emailWith('m2'), emailWith('m3')],
+    process: (e) => (seen.push(e.id), addOutcome()),
+    now: () => (checks++ === 0 ? 0 : 100),
+    deadline: 50,
+  });
+  const summary = run();
+  assert.deepEqual(seen, ['m1']);
+  assert.equal(summary.stoppedEarly, true);
+  assert.equal(summary.added, 1);
+});
+
+test('runBatch skips the second of two emails confirming the same application', () => {
+  for (const preview of [false, true]) {
+    const { deps } = makeDeps();
+    const { args, rows, logs, run } = batch({
+      emails: [emailWith('m1'), emailWith('m2')],
+      preview,
+      process: (e, existingRows) => processEmail(e, { ...deps, existingRows }),
+    });
+    const summary = run();
+    assert.equal(summary.added, 1, `preview ${preview}`);
+    assert.equal(summary.skipped, 1, `preview ${preview}`);
+    assert.equal(rows.length, preview ? 0 : 1);
+    assert.equal(logs[1].entry.outcome, 'skipped');
+    assert.match(logs[1].entry.reason, /duplicate of row 15/);
+  }
 });
