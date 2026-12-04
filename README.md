@@ -1,4 +1,4 @@
-﻿# getting-that-bread
+﻿# getting-that-bread <img width="100" height="100" alt="image" src="https://github.com/user-attachments/assets/fe143ef9-77c3-4899-9a3f-6a57b2703115" />
 
 Logs your job applications into a Google Sheet. Once a day it reads the "thanks for applying" emails in your Gmail, finds the job posting on the web, and adds one row per application with the job description. It runs inside Google Apps Script, attached to your own sheet, so there is nothing to host.
 
