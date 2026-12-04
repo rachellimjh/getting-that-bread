@@ -1,6 +1,9 @@
 ﻿# getting-that-bread <img width="70" height="65" alt="image" src="https://github.com/user-attachments/assets/fe143ef9-77c3-4899-9a3f-6a57b2703115" /><img width="75" height="70" alt="image" src="https://github.com/user-attachments/assets/2fff54b3-808d-4aa4-9e5c-bc67adc1fee1" />
 
-Logs your job applications into a Google Sheet. Once a day it reads the "thanks for applying" emails in your Gmail, finds the job posting on the web, and adds one row per application with the job description. It runs inside **Google Apps Script**, attached to your own sheet, so there is nothing to host.
+> *(human-written intro before the AI-generated docs take over)*  
+> **tldr:** my side project that helps me log my job applications automatically to a particular tab in google sheets
+
+Once a day it reads the "thanks for applying" emails in your Gmail, finds the job posting on the web, and adds one row per application with the job description. It runs inside **Google Apps Script**, attached to your own sheet, so there is nothing to host.
 
 <img width="2560" height="2356" alt="image" src="https://github.com/user-attachments/assets/b6efb530-04f2-42cb-b69e-beb708b0e13f" />
 
