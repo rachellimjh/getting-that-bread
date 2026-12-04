@@ -170,3 +170,17 @@ test('search and fetchPage pass a fatal error such as no balance up to the calle
   const fetch = fakeHttp([{ status: 402, text: '' }]);
   assert.throws(() => makeDeepSeek(fetch.http, 'k').fetchPage('https://jobs.example/x'), (e) => e.kind === 'fatal');
 });
+
+test('fetchPage treats other per-page client errors as an unreadable page, not a failed run', () => {
+  for (const status of [400, 410, 413, 422, 451]) {
+    const { http } = fakeHttp([{ status, text: '' }]);
+    assert.equal(makeDeepSeek(http, 'k').fetchPage('https://jobs.example/x'), null, String(status));
+  }
+});
+
+test('fetchPage still fails the run for a bad key or no balance, and retries a rate limit later', () => {
+  for (const [status, kind] of [[401, 'fatal'], [402, 'fatal'], [429, 'retryable']]) {
+    const { http } = fakeHttp([{ status, text: '' }]);
+    assert.throws(() => makeDeepSeek(http, 'k').fetchPage('https://jobs.example/x'), (e) => e.kind === kind, String(status));
+  }
+});
