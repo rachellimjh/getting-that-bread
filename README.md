@@ -16,6 +16,13 @@ For each confirmation email:
 
 Existing rows and columns are not touched.
 
+## Tech stack
+
+![DeepSeek](https://img.shields.io/badge/DeepSeek-4D6BFE?style=for-the-badge&logo=deepseek&logoColor=white)
+![TypeSafe Jev](https://img.shields.io/badge/TypeSafe%20Jev-111827?style=for-the-badge&logo=data%3Aimage%2Fpng%3Bbase64%2CiVBORw0KGgoAAAANSUhEUgAAAEAAAABACAMAAACdt4HsAAAAP1BMVEXjULkAAAAVFhXyVcRlLVWHNnDvUbLmUbv%2FAP%2FmUbuxQpHpOq%2F%2FbvlFJDt%2FAH%2BfPYMAAAAAAAAAAAAAAAAAAADqjnzDAAAAEHRSTlP9AP%2F%2B%2F%2F8WnAFk%2FwQC%2FwL%2FyIkoWgAAAsBJREFUeNqtl4uarCAIgCkKzWp6%2F7c9ZOEVrZ057n77TTv5g4BcYKiWXfkP0GIM3MuYhSz%2Fc7X121Bt3%2FjFhfciogD8R7Pwu5t9AhD%2FLunmFLLwt1sXwALIQL1bGGDIq9gC8ANLh85iLeo9ifrU3%2B4RrASpAAtP4uUgywC2BnzsYFBVWlFisJ8SYO2q7EeYJgWBZrU2B1hQ988jr1klyCkuAJCiP4sf%2FVKU4FMQJIC13o8wj2HNVWgwYY0AGpZ6%2Fz4ma6%2BUYF%2BQADZWRxfv%2BBCTu5SoDEE%2BrOE0QOksdHL2E3DbojbRdpoB6gOI8RwKwHujdoU%2FBHAEUEM8CABAA%2FAhOJ6Af1IPJOLPB687NgDsCd7%2BySyYiRdHztjQgO34gTWzAE5RvAuO3A8dwFbgiFxTF5zmmhCTozihqBdt4ztMCCWAP4SjhIBWrzYVJoyAaMnMLooZ8yTUAchjfgYCqi5wBGRH0JUgKKIwB4zjcaR3ajyw9AOYJsAF0f4%2BXV6dSiN0AHdCCoGk5Sc0ShKLwe%2BTwh5C2XPmfuLOAeVlOh%2FfAby20w%2BA6xbs7ktAzKbzV4A7ZsSJ3wEctwPue8AVsncQPwHqQPoLoIpEuNMYlyI8knrQAZQ1SeReN2GHkFwBNcACVDcQiRuv%2FYcYtrYBgdLVSArITCGuzQBnQlH7Eq%2BEf1X0mWKhLisDqY69s6hYJFbrHMBJ1W5qZ3UDgk9CmZmzMrbaorBkgFuqZMI7RrAoLJ%2BqOQiAOU2DWdFMS9ugm7FMxFpxuIorN4gETYDriD%2FLu9UajAjoiY8NBhcnxRFJZ9UQj2cYtposSAwYLhW2mqxem8eJdXpu8140mtBvNH9vdX9utn9v95sDhzqDaAPHNfLgm5EH9JHnGrrM89AFraHrP4x9vw%2BePqwfRl96M3yDPnyvb4ZvGf9tOf5DY%2Fz%2FBzhaF%2F6Nr7JoAAAAAElFTkSuQmCC)
+![Google Apps Script](https://img.shields.io/badge/Google%20Apps%20Script-4285F4?style=for-the-badge&logo=googleappsscript&logoColor=white)
+![JavaScript](https://img.shields.io/badge/JavaScript-F7DF1E?style=for-the-badge&logo=javascript&logoColor=black)
+
 ## Set up
 
 You need a DeepSeek API key (with a little balance), a TypeSafe API key (console.typesafe.ai) and Node.js 22. You don't have to prepare a tab: setup creates it, or adds any missing columns to one you already have.
