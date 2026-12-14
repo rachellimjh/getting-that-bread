@@ -2,6 +2,8 @@
 
 Status: approved by the user on 2026-12-02, including the items marked **(proposed)**.
 
+Update 2026-12-14: status updates from interview, rejection and offer emails are being designed in `2026-12-14-status-updates-design.md`. Once built, that design replaces the rules below against updating statuses and changing existing rows.
+
 ## Why
 
 Log job applications into an existing Google Sheet without typing them in. Application confirmation emails in Gmail are the trigger.
