@@ -27,7 +27,7 @@ For an **interview, rejection or offer**:
 
 Anything uncertain goes in **Needs Check**, with the old status, so you can undo it.
 
-Statuses only move forward. `Rejected` and `Offer` are never changed by the script, and a status in your own words is replaced only by one of those two. In existing rows only Status, Needs Check and Latest Email are ever written.
+Statuses only move forward. `Interviewed` is treated like `Pending Interview`: another interview email leaves it alone. `Rejected` and `Offer` are never changed by the script, and a status in your own words is replaced only by one of those two, with your wording kept in Needs Check. In existing rows only Status, Needs Check and Latest Email are ever written.
 
 ## Tech stack
 
@@ -57,7 +57,7 @@ You need a DeepSeek API key (with a little balance), a TypeSafe API key (console
 
 **Already using it from before status updates?** Run `clasp push`, then `setup` once to add the `Latest Email` column. The next run checks emails that were skipped as "not a confirmation" once more, in case they were rejections or interviews.
 
-**If your Status column has a dropdown** that rejects other values, it must allow `Applied`, `Pending Interview`, `Rejected` and `Offer`. Otherwise the run stops with an error.
+**If your Status column has a dropdown** that rejects other values, it must allow `Applied`, `Pending Interview`, `Rejected` and `Offer`, spelled exactly like that. Otherwise the run stops with an error.
 
 ## Needs Check
 
@@ -72,7 +72,7 @@ You need a DeepSeek API key (with a little balance), a TypeSafe API key (console
 | `unsure this is about an application`, `unsure this is a rejection` (or `an interview`, `an offer`) | Jev was not sure, but the status was changed |
 | `role not named, guessed this row` | The company has several rows and the email did not say which |
 | `role not in the sheet, guessed this row` | The email names a role, and this row for the company had no Position |
-| `(was Applied)` | The status before the change |
+| `(was Applied)`, `was ...` | The status before the change |
 | `no earlier application found` | Row added from an interview, rejection or offer, with no confirmation before it |
 | `interview email arrived but status is Rejected` | The status was final, so it was left alone |
 
@@ -80,7 +80,8 @@ You need a DeepSeek API key (with a little balance), a TypeSafe API key (console
 
 - A run handles up to 50 emails, oldest first, and stops starting new ones after 4 minutes.
 - Only emails containing one of the phrases in `SEARCH_TERMS()` (`src/emails.js`) are looked at, such as "your application" or "received your resume". If an email is missed, add its wording there and run `clasp push`. The next run also picks up older matches back to `START_DATE`.
-- Each email is checked once. Finished emails are remembered in `_log`, so don't clear or delete that tab. Emails that hit a temporary API error are retried, and preview runs don't count.
+- Each email is checked once. Finished emails are remembered in `_log`, so don't clear or delete that tab. Preview runs don't count.
+- An email that hits an API error is tried again on the next run, up to five times in total. After that it is logged as `failed` and the run ends with an error, so Google emails you once. To try it again, delete that email's rows from `_log`.
 - Gmail reads `START_DATE` as Pacific midnight, so set it a day early. Emails already in the sheet are skipped.
 - Only the first 4,000 characters of an email are sent to DeepSeek and TypeSafe. For interviews, rejections and offers, DeepSeek also gets the Company and Position of your rows. The script can read mail, not send or delete it.
 - Descriptions are cut to 5,000 characters.

@@ -4,9 +4,11 @@ if (typeof require !== 'undefined') {
   var { thresholds } = require('./settings.js');
   var { findDuplicate, findCompanyRow } = require('./sheet.js');
   var { selectLines, normalizeName } = require('./text.js');
-  var { statusForKind, isFinalStatus, canReplaceStatus, chooseRow } = require('./status.js');
+  var { statusForKind, isFinalStatus, canReplaceStatus, isOwnWording, chooseRow } = require('./status.js');
 }
 
+// Give up on an email after this many failed tries, so that one bad email is not checked every day.
+var MAX_TRIES = 5;
 var NO_JOB = { company: null, title: null };
 
 function skip(reason, job) {
@@ -102,7 +104,7 @@ function processUpdate(email, verdict, deps) {
 
   const match = deps.deepseek.matchRow(email, deps.existingRows);
   const job = { company: match.company, title: match.title };
-  const { target, flag } = chooseRow(match, deps.existingRows);
+  const { target, flag } = chooseRow(match, deps.existingRows, status);
   if (flag) flags.push(flag);
 
   if (!target) {
@@ -122,7 +124,9 @@ function processUpdate(email, verdict, deps) {
   }
   if (canReplaceStatus(target.status, status)) {
     const oldStatus = target.status || 'blank';
-    const note = flags.length ? `${flags.join('; ')} (was ${oldStatus})` : '';
+    let note = '';
+    if (flags.length) note = `${flags.join('; ')} (was ${oldStatus})`;
+    else if (isOwnWording(target.status)) note = `was ${oldStatus}`;
     return change(status, note, `${oldStatus} -> ${status}`);
   }
   // A rejection that names no role may well be about another application, so it is not worth a note.
@@ -165,11 +169,13 @@ function findPosting(job, deps, flags) {
 // so a second email for the same application is caught as a duplicate, in preview mode too. Updated
 // statuses are tracked there as well. `updateRow(target, change)` throws a retryable error if the row
 // has moved since the run started.
-// A retryable error is logged and the email left for the next run; any other error stops the run.
+// A retryable error is logged and the email left for the next run, until MAX_TRIES (`tries` says how often
+// each email failed before, see failedTries). Any other error stops the run.
 function runBatch(args) {
   const { emails, processed, existingRows, process, writeRow, updateRow, writeLog, now, deadline, preview } = args;
+  const tries = args.tries || new Map();
   let nextRow = args.nextRow;
-  const summary = { added: 0, updated: 0, skipped: 0, retried: 0, stoppedEarly: false };
+  const summary = { added: 0, updated: 0, skipped: 0, retried: 0, failed: 0, stoppedEarly: false };
 
   for (const email of emails) {
     if (processed.has(email.id)) continue;
@@ -187,8 +193,13 @@ function runBatch(args) {
       }
     } catch (error) {
       if (error.kind !== 'retryable') throw error;
-      writeLog({ ...entry, outcome: 'retry', reason: error.message }, preview);
-      summary.retried++;
+      if (!preview && (tries.get(email.id) || 0) + 1 >= MAX_TRIES) {
+        writeLog({ ...entry, outcome: 'failed', reason: `gave up after ${MAX_TRIES} tries: ${error.message}` }, preview);
+        summary.failed++;
+      } else {
+        writeLog({ ...entry, outcome: 'retry', reason: error.message }, preview);
+        summary.retried++;
+      }
       continue;
     }
 

@@ -75,11 +75,12 @@ function addNote(existing, note) {
 }
 
 // Whether a row read just now still holds the application it held when the run started. The owner may
-// have sorted or inserted rows since.
+// have sorted or inserted rows, or changed the status, since.
 function rowStillMatches(values, map, target) {
   return (
     normalizeName(String(values[map['Company']])) === normalizeName(target.company) &&
-    normalizeName(String(values[map['Position']])) === normalizeName(target.title)
+    normalizeName(String(values[map['Position']])) === normalizeName(target.title) &&
+    normalizeName(String(values[map['Status']])) === normalizeName(target.status)
   );
 }
 

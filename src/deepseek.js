@@ -107,10 +107,10 @@ function makeDeepSeek(http, key) {
   }
 
   // The page as Markdown text, or null if it cannot be read: blocked, missing, a bad or oversized URL,
-  // or empty. These are problems with one page, so they must not stop the whole run. A bad key (401),
-  // no balance (402) or a rate limit (429) still raise an error.
+  // empty, or one the fetch tool fails or times out on. These are problems with one page, and the row is
+  // worth adding without it. A bad key (401), no balance (402) or a rate limit (429) still raise an error.
   function fetchPage(url) {
-    const unreadable = [400, 403, 404, 410, 413, 422, 451];
+    const unreadable = [0, 400, 403, 404, 408, 410, 413, 422, 451, 500, 502, 503, 504];
     const reply = postJson(http, `${DEEPSEEK_BASE}/v1/tools/fetch`, key, { url }, unreadable);
     return reply && reply.content ? reply.content : null;
   }

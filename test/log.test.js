@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { LOG_HEADERS, buildLogRow, processedIds } = require('../src/log.js');
+const { LOG_HEADERS, buildLogRow, processedIds, failedTries } = require('../src/log.js');
 
 const entry = (overrides = {}) => ({
   id: 'm1',
@@ -84,4 +84,19 @@ test('processedIds copes with a message ID that Sheets stored as a number', () =
 test('processedIds also counts an email that already has a row in the sheet, found by its Email Link', () => {
   const links = ['https://mail.google.com/mail/u/0/#all/m9', '', 'not a link'];
   assert.deepEqual([...processedIds([], links)], ['m9']);
+});
+
+test('processedIds counts an email the script gave up on', () => {
+  assert.ok(processedIds([buildLogRow(entry({ id: 'm1', outcome: 'failed' }), false)]).has('m1'));
+});
+
+test('failedTries counts the real retries of each email, not previews', () => {
+  const rows = [
+    buildLogRow(entry({ id: 'm1', outcome: 'retry' }), false),
+    buildLogRow(entry({ id: 'm1', outcome: 'retry' }), false),
+    buildLogRow(entry({ id: 'm1', outcome: 'retry' }), true),
+    buildLogRow(entry({ id: 'm2', outcome: 'added' }), false),
+    [1234567890123456, new Date('2026-11-25'), 'subject', '', '', '', 'retry', 'timeout', ''],
+  ];
+  assert.deepEqual([...failedTries(rows)], [['m1', 2], ['1234567890123456', 1]]);
 });

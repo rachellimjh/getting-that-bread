@@ -182,7 +182,8 @@ function run() {
   if (!log) throw new Error('The _log tab is missing. Run setup() first.');
 
   const map = mapHeaders(readHeaderRow(sheet));
-  const processed = processedIds(readLogRows(log), readEmailLinks(sheet, map));
+  const logRows = readLogRows(log);
+  const processed = processedIds(logRows, readEmailLinks(sheet, map));
   const http = makeHttp();
   const services = {
     jev: makeJev(http, settings.typesafeKey),
@@ -192,6 +193,7 @@ function run() {
   const summary = runBatch({
     emails: fetchEmails(settings, processed),
     processed,
+    tries: failedTries(logRows),
     existingRows: readExistingRows(sheet, map),
     nextRow: sheet.getLastRow() + 1,
     process: (email, existingRows) => processEmail(email, Object.assign({ existingRows }, services)),
@@ -203,4 +205,8 @@ function run() {
     preview: settings.preview,
   });
   console.log(`Run done${settings.preview ? ' (preview, sheet untouched)' : ''}: ${JSON.stringify(summary)}`);
+  // Everything else is already saved. Ending in an error makes Google email the owner about it, once.
+  if (summary.failed) {
+    throw new Error(`Gave up on ${summary.failed} email(s). Look for "failed" under Outcome in the _log tab.`);
+  }
 }

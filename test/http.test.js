@@ -14,9 +14,15 @@ test('classifyStatus treats network failures, timeouts, rate limits and server e
   }
 });
 
-test('classifyStatus treats bad keys, no balance and bad requests as fatal', () => {
-  for (const status of [400, 401, 402, 403, 422]) {
+test('classifyStatus treats bad keys, no balance and a wrong address as fatal', () => {
+  for (const status of [401, 402, 403, 404]) {
     assert.equal(classifyStatus(status), 'fatal', String(status));
+  }
+});
+
+test('classifyStatus treats a request the API cannot accept as a problem with one email, not the run', () => {
+  for (const status of [400, 413, 422]) {
+    assert.equal(classifyStatus(status), 'retryable', String(status));
   }
 });
 

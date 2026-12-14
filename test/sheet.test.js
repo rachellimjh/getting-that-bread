@@ -143,6 +143,13 @@ test('rowStillMatches rejects a row that now holds another application', () => {
   assert.equal(rowStillMatches(values, map, { row: 4, company: 'UBS', title: 'AI Engineer', status: 'Applied' }), false);
 });
 
+test('rowStillMatches rejects a row whose status the owner changed during the run', () => {
+  const map = mapHeaders(HEADER_ROW);
+  const values = buildRow(map, fields({ status: 'Offer' }));
+  assert.equal(rowStillMatches(values, map, { row: 4, company: 'Acme', title: 'Data Engineer', status: 'Applied' }), false);
+  assert.equal(rowStillMatches(values, map, { row: 4, company: 'Acme', title: 'Data Engineer', status: 'offer ' }), true);
+});
+
 test('buildRow cuts the job description to 5,000 characters', () => {
   const row = buildRow(mapHeaders(HEADER_ROW), fields({ description: 'x'.repeat(6000) }));
   assert.equal(row[4].length, 5000);

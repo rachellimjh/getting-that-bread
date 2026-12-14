@@ -227,6 +227,13 @@ test('fetchPage treats other per-page client errors as an unreadable page, not a
   }
 });
 
+test('fetchPage treats a page the fetch tool cannot load as unreadable, so its row is still added', () => {
+  for (const status of [0, 408, 500, 502, 503, 504]) {
+    const { http } = fakeHttp([{ status, text: '' }]);
+    assert.equal(makeDeepSeek(http, 'k').fetchPage('https://jobs.example/x'), null, String(status));
+  }
+});
+
 test('fetchPage still fails the run for a bad key or no balance, and retries a rate limit later', () => {
   for (const [status, kind] of [[401, 'fatal'], [402, 'fatal'], [429, 'retryable']]) {
     const { http } = fakeHttp([{ status, text: '' }]);

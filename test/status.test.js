@@ -48,6 +48,12 @@ test("canReplaceStatus keeps the owner's own wording unless the email is a final
   assert.equal(canReplaceStatus(own, 'Offer'), true);
 });
 
+test('canReplaceStatus treats Interviewed like Pending Interview', () => {
+  assert.equal(canReplaceStatus('Interviewed', 'Pending Interview'), false);
+  assert.equal(canReplaceStatus('Interviewed', 'Rejected'), true);
+  assert.equal(canReplaceStatus('Interviewed', 'Offer'), true);
+});
+
 test('chooseRow takes the row of the role the email names', () => {
   const rows = [row(3, 'BCG', 'AI Engineer'), row(4, 'BCG', 'AI Scientist')];
   const chosen = chooseRow(match({ title: 'AI Engineer', sameCompany: [3, 4], sameRole: 3 }), rows);
@@ -92,6 +98,13 @@ test('chooseRow takes an open row with a blank position when the named role is n
   const rows = [row(3, 'OpenAI', ''), row(4, 'OpenAI', ' '), row(5, 'OpenAI', '', 'Rejected'), row(6, 'OpenAI', 'Designer')];
   const chosen = chooseRow(match({ company: 'OpenAI', title: 'Engineer', sameCompany: [3, 4, 5, 6] }), rows);
   assert.deepEqual(chosen, { target: rows[1], flag: 'role not in the sheet, guessed this row' });
+});
+
+test('chooseRow takes the row an earlier email already updated when its position is blank', () => {
+  const rows = [row(3, 'OpenAI', '', 'Offer')];
+  const found = match({ company: 'OpenAI', title: 'Engineer', sameCompany: [3] });
+  assert.deepEqual(chooseRow(found, rows, 'Offer'), { target: rows[0], flag: 'role not in the sheet, guessed this row' });
+  assert.deepEqual(chooseRow(found, rows, 'Pending Interview'), { target: null, flag: 'possible duplicate of row 3' });
 });
 
 test('chooseRow finds no row, but points at the company, when the named role is not in the sheet', () => {

@@ -23,10 +23,16 @@ function canReplaceStatus(current, wanted) {
   return ['', 'applied'].includes(normalizeName(current));
 }
 
-// Which existing row an email is about. `match` comes from matchRow in deepseek.js. Returns
+// Whether a status is one of the owner's own wordings, not one of the sheet's usual choices.
+function isOwnWording(status) {
+  return !['', 'applied', 'pendinginterview', 'interviewed', 'rejected', 'offer'].includes(normalizeName(status));
+}
+
+// Which existing row an email is about. `match` comes from matchRow in deepseek.js, and `wanted` is the
+// status the email sets. Returns
 // { target, flag }: target is null when no row fits, and flag says what is uncertain ('' if nothing).
 // "Lowest" means furthest down the sheet. Dates are not used, because the sheet mixes date formats.
-function chooseRow(match, rows) {
+function chooseRow(match, rows, wanted) {
   const named = rows.find((row) => row.row === match.sameRole);
   if (named) return { target: named, flag: '' };
   const duplicate = findDuplicate(rows, match.company, match.title);
@@ -42,7 +48,12 @@ function chooseRow(match, rows) {
   const openRows = companyRows.filter((row) => !isFinalStatus(row.status));
 
   if (match.title) {
-    const untitled = openRows.filter((row) => !normalizeName(row.title));
+    // A row that already has the wanted status was most likely updated by an earlier email for this role.
+    const open = openRows.filter((row) => !normalizeName(row.title));
+    const done = companyRows.filter(
+      (row) => !normalizeName(row.title) && normalizeName(row.status) === normalizeName(wanted),
+    );
+    const untitled = open.length ? open : done;
     if (untitled.length) return { target: untitled[untitled.length - 1], flag: 'role not in the sheet, guessed this row' };
     return { target: null, flag: `possible duplicate of row ${companyRows[0].row}` };
   }
@@ -53,5 +64,5 @@ function chooseRow(match, rows) {
 }
 
 if (typeof module !== 'undefined') {
-  module.exports = { statusForKind, isFinalStatus, canReplaceStatus, chooseRow };
+  module.exports = { statusForKind, isFinalStatus, canReplaceStatus, isOwnWording, chooseRow };
 }

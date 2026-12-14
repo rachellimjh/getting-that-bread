@@ -9,10 +9,12 @@ function fail(kind, message) {
 }
 
 // Status 0 means the request never got an answer. TypeSafe documents no codes for a bad key,
-// no balance or a rate limit, so these groups are an assumption to confirm in Task 14.
+// no balance or a rate limit, so these groups are an assumption (a bad key was confirmed live as 401).
+// 400, 413 and 422 can be about the content of one email, so they must not stop the whole run. If they
+// keep coming back, runBatch gives up on that email.
 function classifyStatus(status) {
   if (status >= 200 && status < 300) return 'ok';
-  if (status === 0 || status === 408 || status === 429 || status >= 500) return 'retryable';
+  if ([0, 400, 408, 413, 422, 429].includes(status) || status >= 500) return 'retryable';
   return 'fatal';
 }
 
