@@ -103,6 +103,29 @@ test('SEARCH_TERMS includes the usual confirmation phrases', () => {
   }
 });
 
+test('SEARCH_TERMS covers confirmations that never say "your application"', () => {
+  const subjects = [
+    'We have received your CV',
+    'Thank you for submitting your resume',
+    'You have applied to Acme',
+    'You applied for Data Analyst at Acme',
+    'Thank you for your interest in joining Acme',
+  ];
+  for (const subject of subjects) {
+    const text = subject.toLowerCase();
+    assert.ok(SEARCH_TERMS().some((term) => text.includes(term.toLowerCase())), subject);
+  }
+});
+
+test('SEARCH_TERMS has no term that a shorter term already covers', () => {
+  const terms = SEARCH_TERMS().map((term) => term.toLowerCase());
+  for (const term of terms) {
+    const covering = terms.filter((other) => other !== term && ` ${term} `.includes(` ${other} `));
+    assert.deepEqual(covering, [], term);
+  }
+  assert.equal(new Set(terms).size, terms.length);
+});
+
 test('emailIdFromLink reads the message ID back out of the link parseMessage makes', () => {
   const email = parseMessage(
     message({ mimeType: 'text/plain', body: { data: encode('hi') } }),

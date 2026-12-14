@@ -6,6 +6,8 @@ if (typeof require !== 'undefined') {
 var EMAIL_BODY_MAX = 4000;
 
 // Phrases that confirmation emails usually contain. Tune on real emails (Task 14).
+// Gmail matches a quoted phrase anywhere in the email, so 'your application' already covers
+// 'we received your application'. Jev filters out matches that are not confirmations.
 function SEARCH_TERMS() {
   return [
     'thank you for applying',
@@ -13,6 +15,21 @@ function SEARCH_TERMS() {
     'your application',
     'application received',
     'application submitted',
+    'application has been received',
+    'application has been submitted',
+    'application was submitted',
+    'successfully applied',
+    'successfully submitted',
+    'received your resume',
+    'received your CV',
+    'submitting your resume',
+    'submitting your CV',
+    'you applied for',
+    'you have applied',
+    'applying to',
+    'your interest in joining',
+    'your interest in the position',
+    'your interest in the role',
   ];
 }
 
