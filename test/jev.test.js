@@ -35,6 +35,45 @@ test('isConfirmation asks Jev one yes/no question about the email and returns th
   assert.ok(body.questions.confirmed.instructions.length > 0);
 });
 
+const classified = (about, kind, confidence) => ({
+  about: { type: 'noul', noul: about },
+  kind: { type: 'choice', choice: kind, confidence, probabilities: {} },
+});
+
+test('classify asks both questions about the email in a single call', () => {
+  const { http, calls } = fakeHttp([jevReply(classified(0.95, 'rejection', 0.9))]);
+  const verdict = makeJev(http, 'ts-key').classify(email);
+  assert.deepEqual(verdict, { about: 0.95, kind: 'rejection', confidence: 0.9 });
+  assert.equal(calls.length, 1);
+  const body = JSON.parse(calls[0].opts.body);
+  assert.deepEqual(body.state, { from: email.from, subject: email.subject, body: email.body });
+  assert.deepEqual(Object.keys(body.questions), ['about', 'kind']);
+  assert.equal(body.questions.about.type, 'noul');
+  assert.equal(body.questions.kind.type, 'choice');
+  assert.deepEqual(Object.keys(body.questions.kind.criteria), ['confirmation', 'interview', 'rejection', 'offer', 'other']);
+});
+
+test('classify treats a missing answer or an unknown kind as a retryable error', () => {
+  const complete = classified(0.9, 'offer', 0.9);
+  const replies = [
+    {},
+    { about: complete.about },
+    { kind: complete.kind },
+    { ...complete, kind: { type: 'choice', choice: 'offer' } },
+    classified(0.9, 'newsletter', 0.9),
+    classified(0.9, 'toString', 0.9),
+  ];
+  for (const reply of replies) {
+    const { http } = fakeHttp([jevReply(reply)]);
+    assert.throws(() => makeJev(http, 'k').classify(email), (e) => e.kind === 'retryable', JSON.stringify(reply));
+  }
+});
+
+test('classify passes a bad key up as a fatal error', () => {
+  const { http } = fakeHttp([{ status: 401, text: '' }]);
+  assert.throws(() => makeJev(http, 'k').classify(email), (e) => e.kind === 'fatal');
+});
+
 test('pickPosting asks which result is the job, plus a yes/no check that one of them is', () => {
   const answers = {
     match: { type: 'choice', choice: 'r1', confidence: 0.9, probabilities: { r0: 0.05, r1: 0.93, none: 0.02 } },

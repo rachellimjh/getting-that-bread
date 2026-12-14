@@ -19,6 +19,30 @@ var CONFIRMED_QUESTION = {
   },
 };
 
+var ABOUT_QUESTION = {
+  type: 'noul',
+  instructions:
+    'Is this email about a specific job application this person made, at any stage, or about an ' +
+    'interview, assessment or offer for a job? Answer no for job alerts, job recommendations, ' +
+    'newsletters, marketing, and applications that are not for a job, such as a bank account, a visa or a school.',
+};
+
+var KIND_QUESTION = {
+  type: 'choice',
+  instructions: 'What does this email tell the person about their job application?',
+  criteria: {
+    confirmation: 'Their application was submitted or received.',
+    interview:
+      'They are invited to the next stage: an interview, an online assessment or test, a recorded video ' +
+      'interview such as HireVue, or another round.',
+    rejection: 'They are not going further: the application was unsuccessful or the role went to someone else.',
+    offer: 'They are offered the job.',
+    other:
+      'Anything else, such as an application still under review, a reminder that brings no new stage, ' +
+      'a survey, or an email that is not about a job application.',
+  },
+};
+
 var EXISTS_QUESTION = {
   type: 'noul',
   instructions:
@@ -44,6 +68,20 @@ function makeJev(http, key) {
       confirmed: CONFIRMED_QUESTION,
     });
     return noulOf(answers.confirmed);
+  }
+
+  // What an email is, in one call: the probability (0 to 1) that it is about a job application, which
+  // kind it is (a key of KIND_QUESTION.criteria), and how sure Jev is of the kind.
+  function classify(email) {
+    const answers = ask({ from: email.from, subject: email.subject, body: email.body }, {
+      about: ABOUT_QUESTION,
+      kind: KIND_QUESTION,
+    });
+    const kind = answers.kind;
+    if (!kind || !Object.keys(KIND_QUESTION.criteria).includes(kind.choice) || typeof kind.confidence !== 'number') {
+      throw fail('retryable', 'Jev reply was missing an answer');
+    }
+    return { about: noulOf(answers.about), kind: kind.choice, confidence: kind.confidence };
   }
 
   // Which search result is the job's posting. index is null when Jev picks none of them.
@@ -79,7 +117,7 @@ function makeJev(http, key) {
     return { index, confidence: match.confidence, exists: noulOf(answers.exists) };
   }
 
-  return { isConfirmation, pickPosting };
+  return { isConfirmation, classify, pickPosting };
 }
 
 if (typeof module !== 'undefined') {
