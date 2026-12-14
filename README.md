@@ -3,21 +3,31 @@
 > *(human-written intro before the AI-generated docs take over)*  
 > **tldr:** my side project that helps me log my job applications automatically to a particular tab in google sheets
 
-Once a day it reads the "thanks for applying" emails in your Gmail, finds the job posting on the web, and adds one row per application with the job description. It runs inside **Google Apps Script**, attached to your own sheet, so there is nothing to host.
+Once a day it reads the job application emails in your Gmail. For each "thanks for applying" email it finds the job posting on the web and adds a row with the job description. When an interview, rejection or offer arrives, it updates the status of that row. It runs inside **Google Apps Script**, attached to your own sheet, so there is nothing to host.
 
 <img width="2560" height="2356" alt="image" src="https://github.com/user-attachments/assets/b6efb530-04f2-42cb-b69e-beb708b0e13f" />
 
 ## How it works
 
-For each confirmation email:
+Jev (TypeSafe) reads each email once and says what it is. Newsletters, job alerts and news that changes nothing, such as "still under review", are skipped.
 
-1. Jev (TypeSafe) checks it really confirms an application. Newsletters and rejections are skipped.
-2. A DeepSeek model reads the company and job title.
-3. If that company and title are already in the sheet, the email is skipped.
-4. DeepSeek searches for the posting, Jev picks the right result, and DeepSeek reads the page and picks out the description.
-5. A row is added. Anything uncertain goes in **Needs Check** instead of being guessed.
+For a **confirmation**:
 
-Existing rows and columns are not touched.
+1. A DeepSeek model reads the company and job title.
+2. If that company and title are already in the sheet, the email is skipped.
+3. DeepSeek searches for the posting, Jev picks the right result, and DeepSeek reads the page and picks out the description.
+4. A row is added with the status `Applied`.
+
+For an **interview, rejection or offer**:
+
+1. A DeepSeek model reads the company and job title and finds the matching row, even if the company goes by another name there.
+2. Its status becomes `Pending Interview` (also for online assessments and HireVue), `Rejected` or `Offer`.
+3. If the email names no role and the company has several rows, the lowest row that is still open is updated as a best guess.
+4. If there is no matching row, one is added with that status and no Date Applied.
+
+Anything uncertain goes in **Needs Check**, with the old status, so you can undo it.
+
+Statuses only move forward. `Rejected` and `Offer` are never changed by the script, and a status in your own words is replaced only by one of those two. In existing rows only Status, Needs Check and Latest Email are ever written.
 
 ## Tech stack
 
@@ -42,8 +52,12 @@ You need a DeepSeek API key (with a little balance), a TypeSafe API key (console
    | `START_DATE` | `YYYY-MM-DD`, earlier emails are ignored |
    | `PREVIEW` | `true` to test, `false` for real |
 
-5. In `main.gs`, run `setup` once and approve the permissions (read your email, this one spreadsheet, external services). Google's "unverified app" warning is normal for your own script. It creates the tab if there isn't one, adds any of these columns that are missing without touching the ones you have (`Date Applied`, `URL`, `Position`, `Company`, `Job Description`, `Status`, `Needs Check`, `Email Link`), and adds a hidden `_log` tab.
+5. In `main.gs`, run `setup` once and approve the permissions (read your email, this one spreadsheet, external services). Google's "unverified app" warning is normal for your own script. It creates the tab if there isn't one, adds any of these columns that are missing without touching the ones you have (`Date Applied`, `URL`, `Position`, `Company`, `Job Description`, `Status`, `Needs Check`, `Email Link`, `Latest Email`), and adds a hidden `_log` tab.
 6. Run `run` with `PREVIEW` on. It records its decisions in `_log` (unhide it under **View > Hidden sheets**) and leaves your tab alone. When they look right, set `PREVIEW` to `false`, run once more, then add a daily trigger: **Triggers > Add Trigger > `run` > Time-driven > Day timer**.
+
+**Already using it from before status updates?** Run `clasp push`, then `setup` once to add the `Latest Email` column. The next run checks emails that were skipped as "not a confirmation" once more, in case they were rejections or interviews.
+
+**If your Status column has a dropdown** that rejects other values, it must allow `Applied`, `Pending Interview`, `Rejected` and `Offer`. Otherwise the run stops with an error.
 
 ## Needs Check
 
@@ -55,14 +69,20 @@ You need a DeepSeek API key (with a little balance), a TypeSafe API key (console
 | `possible duplicate of row N` | Same company, different title |
 | `no confident matching posting` | No clear match, so URL and description are empty |
 | `page could not be read`, `description not found` | Posting found, but no description could be taken |
+| `unsure this is about an application`, `unsure this is a rejection` (or `an interview`, `an offer`) | Jev was not sure, but the status was changed |
+| `role not named, guessed this row` | The company has several rows and the email did not say which |
+| `role not in the sheet, guessed this row` | The email names a role, and this row for the company had no Position |
+| `(was Applied)` | The status before the change |
+| `no earlier application found` | Row added from an interview, rejection or offer, with no confirmation before it |
+| `interview email arrived but status is Rejected` | The status was final, so it was left alone |
 
 ## Good to know
 
 - A run handles up to 50 emails, oldest first, and stops starting new ones after 4 minutes.
-- Only emails containing one of the phrases in `SEARCH_TERMS()` (`src/emails.js`) are looked at, such as "your application" or "received your resume". If a confirmation is missed, add its wording there and run `clasp push`. The next run also picks up older matches back to `START_DATE`.
+- Only emails containing one of the phrases in `SEARCH_TERMS()` (`src/emails.js`) are looked at, such as "your application" or "received your resume". If an email is missed, add its wording there and run `clasp push`. The next run also picks up older matches back to `START_DATE`.
 - Each email is checked once. Finished emails are remembered in `_log`, so don't clear or delete that tab. Emails that hit a temporary API error are retried, and preview runs don't count.
 - Gmail reads `START_DATE` as Pacific midnight, so set it a day early. Emails already in the sheet are skipped.
-- Only the first 4,000 characters of an email are sent to DeepSeek and TypeSafe. The script can read mail, not send or delete it.
+- Only the first 4,000 characters of an email are sent to DeepSeek and TypeSafe. For interviews, rejections and offers, DeepSeek also gets the Company and Position of your rows. The script can read mail, not send or delete it.
 - Descriptions are cut to 5,000 characters.
 
 ## Development

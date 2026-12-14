@@ -117,6 +117,32 @@ test('SEARCH_TERMS covers confirmations that never say "your application"', () =
   }
 });
 
+test('SEARCH_TERMS covers interview, rejection and offer emails', () => {
+  const lines = [
+    'Invitation to interview at Acme',
+    'We would like to invite you for an interview',
+    'Complete your online assessment',
+    'Your HireVue is ready',
+    'You have reached the next round',
+    'We will not be moving forward',
+    'We have decided to proceed with other candidates',
+    'We regret to inform you',
+    'You have not been successful',
+    'We are pleased to offer you the role',
+    'Your offer letter',
+  ];
+  for (const line of lines) {
+    const text = line.toLowerCase();
+    assert.ok(SEARCH_TERMS().some((term) => text.includes(term.toLowerCase())), line);
+  }
+});
+
+test('the whole search stays at or under 1,500 characters', () => {
+  // Gmail's own limit is not documented; this keeps the list from growing without anyone noticing.
+  const query = buildSearchQuery(new Date('2026-11-01'), SEARCH_TERMS());
+  assert.ok(query.length <= 1500, `${query.length} characters`);
+});
+
 test('SEARCH_TERMS has no term that a shorter term already covers', () => {
   const terms = SEARCH_TERMS().map((term) => term.toLowerCase());
   for (const term of terms) {

@@ -5,11 +5,12 @@ if (typeof require !== 'undefined') {
 
 var EMAIL_BODY_MAX = 4000;
 
-// Phrases that confirmation emails usually contain. Tune on real emails (Task 14).
+// Phrases that application emails usually contain. Each email they bring in costs one Jev call, once.
 // Gmail matches a quoted phrase anywhere in the email, so 'your application' already covers
-// 'we received your application'. Jev filters out matches that are not confirmations.
+// 'we received your application'. Jev filters out matches that are not about an application.
 function SEARCH_TERMS() {
   return [
+    // confirmations
     'thank you for applying',
     'thanks for applying',
     'your application',
@@ -30,6 +31,37 @@ function SEARCH_TERMS() {
     'your interest in joining',
     'your interest in the position',
     'your interest in the role',
+    // interviews and assessments
+    'interview invitation',
+    'invitation to interview',
+    'invite you to interview',
+    'invite you for an interview',
+    'invite you to an interview',
+    'schedule an interview',
+    'your interview',
+    'interview with',
+    'video interview',
+    'online assessment',
+    'coding assessment',
+    'technical assessment',
+    'hirevue',
+    'next round',
+    'next stage',
+    // rejections
+    'moving forward with',
+    'not be moving forward',
+    'not to move forward',
+    'not be progressing',
+    'other candidates',
+    'regret to inform',
+    'not been successful',
+    'been unsuccessful',
+    'your candidacy',
+    // offers
+    'pleased to offer you',
+    'delighted to offer you',
+    'offer of employment',
+    'offer letter',
   ];
 }
 

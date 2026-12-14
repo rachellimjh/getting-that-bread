@@ -21,7 +21,7 @@ function readHeaderRow(sheet) {
   return sheet.getRange(1, 1, 1, Math.max(sheet.getLastColumn(), 1)).getValues()[0].map(String);
 }
 
-// Company and Position of every row, so new emails can be checked for duplicates.
+// Company, Position and Status of every row, so new emails can be matched to them.
 function readExistingRows(sheet, map) {
   const lastRow = sheet.getLastRow();
   if (lastRow < 2) return [];
@@ -30,6 +30,7 @@ function readExistingRows(sheet, map) {
     row: i + 2,
     company: String(row[map['Company']]),
     title: String(row[map['Position']]),
+    status: String(row[map['Status']]),
   }));
 }
 
@@ -59,6 +60,21 @@ function appendRow(sheet, map, fields) {
   sheet.getRange(row, map['Date Applied'] + 1).setNumberFormat('d/m/yyyy');
 }
 
+// Change the row an email is about: only its Status, Needs Check and Latest Email cells are written.
+// `target` is the row as it was when the run started. If it has moved since, nothing is written and the
+// email is left for the next run. The status goes last but one, so a run cut off here still left its note.
+function applyUpdate(sheet, map, target, change) {
+  const inSheet = target.row <= sheet.getLastRow();
+  const values = inSheet ? sheet.getRange(target.row, 1, 1, sheet.getLastColumn()).getValues()[0] : null;
+  if (!values || !rowStillMatches(values, map, target)) {
+    throw fail('retryable', `row ${target.row} changed during the run`);
+  }
+  const write = (header, text) => sheet.getRange(target.row, map[header] + 1).setValue(safeCellText(text));
+  if (change.note) write('Needs Check', addNote(String(values[map['Needs Check']]), change.note));
+  if (change.status) write('Status', change.status);
+  write('Latest Email', change.link);
+}
+
 // Add a log row. The message ID cell is set to plain text first: Sheets would otherwise turn an ID of
 // all digits into a number, or one like 18e4... into scientific notation, and the email would never
 // be recognised as handled.
@@ -69,14 +85,12 @@ function appendLogRow(log, values) {
   log.getRange(row, 1, 1, values.length).setValues([values]);
 }
 
-// The Email Link of every row, used to spot emails that already have a row in the sheet.
+// The email links of every row, used to spot emails that were already handled.
 function readEmailLinks(sheet, map) {
   const lastRow = sheet.getLastRow();
   if (lastRow < 2) return [];
-  return sheet
-    .getRange(2, map['Email Link'] + 1, lastRow - 1, 1)
-    .getValues()
-    .map((row) => String(row[0]));
+  const values = sheet.getRange(2, 1, lastRow - 1, sheet.getLastColumn()).getValues();
+  return values.flatMap((row) => [String(row[map['Email Link']]), String(row[map['Latest Email']])]);
 }
 
 // Gmail's body data arrives as already-decoded bytes (an array), so no base64 step is needed.
@@ -84,7 +98,7 @@ function bytesToText(bytes) {
   return Utilities.newBlob(bytes).getDataAsString();
 }
 
-// Gmail messages that look like confirmations, not handled yet, oldest first.
+// Gmail messages that look like they are about an application, not handled yet, oldest first.
 function fetchEmails(settings, processed) {
   const query = buildSearchQuery(settings.startDate, SEARCH_TERMS());
   const ids = [];
@@ -182,6 +196,7 @@ function run() {
     nextRow: sheet.getLastRow() + 1,
     process: (email, existingRows) => processEmail(email, Object.assign({ existingRows }, services)),
     writeRow: (fields) => appendRow(sheet, map, fields),
+    updateRow: (target, change) => applyUpdate(sheet, map, target, change),
     writeLog: (entry, preview) => appendLogRow(log, buildLogRow(entry, preview)),
     now: () => Date.now(),
     deadline: startedAt + RUN_TIME_BUDGET_MS,
