@@ -17,7 +17,7 @@ function loadAll(order) {
 }
 
 test('src contains every file the plan names', () => {
-  for (const file of ['text.js', 'settings.js', 'emails.js', 'sheet.js', 'log.js', 'http.js', 'deepseek.js', 'jev.js', 'pipeline.js', 'main.js']) {
+  for (const file of ['text.js', 'settings.js', 'emails.js', 'sheet.js', 'status.js', 'log.js', 'http.js', 'deepseek.js', 'jev.js', 'pipeline.js', 'main.js']) {
     assert.ok(files.includes(file), `${file} is missing`);
   }
 });
@@ -25,7 +25,7 @@ test('src contains every file the plan names', () => {
 test('the files load in any order with no require or module, and share their functions', () => {
   for (const order of [files, [...files].reverse()]) {
     const context = loadAll(order);
-    for (const name of ['setup', 'run', 'processEmail', 'runBatch', 'makeJev', 'makeDeepSeek', 'readSettings', 'parseMessage', 'buildRow', 'buildLogRow']) {
+    for (const name of ['setup', 'run', 'processEmail', 'runBatch', 'makeJev', 'makeDeepSeek', 'readSettings', 'parseMessage', 'buildRow', 'buildLogRow', 'chooseRow']) {
       assert.equal(vm.runInContext(`typeof ${name}`, context), 'function', `${name} (order ${order[0]} first)`);
     }
     // A call that crosses files: sheet.js uses normalizeName from text.js.
