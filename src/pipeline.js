@@ -3,7 +3,8 @@
 if (typeof require !== 'undefined') {
   var { thresholds } = require('./settings.js');
   var { findDuplicate, findCompanyRow } = require('./sheet.js');
-  var { selectLines } = require('./text.js');
+  var { selectLines, normalizeName } = require('./text.js');
+  var { statusForKind, isFinalStatus, canReplaceStatus, chooseRow } = require('./status.js');
 }
 
 var NO_JOB = { company: null, title: null };
@@ -13,44 +14,68 @@ function skip(reason, job) {
 }
 
 // A row to add. Anything uncertain is listed in `flags`, which becomes the Needs Check cell.
-function addRow(email, job, url, description, flags) {
+// `values` overrides the cells that differ from a plain confirmation.
+function addRow(email, job, flags, values) {
   return {
     action: 'add',
     reason: flags.length ? `added, flagged: ${flags.join('; ')}` : 'added',
-    fields: {
-      date: email.date,
-      url,
-      position: job.title || '',
-      company: job.company || '',
-      description,
-      status: 'Applied',
-      needsCheck: flags.join('; '),
-      emailLink: email.link,
-    },
+    fields: Object.assign(
+      {
+        date: email.date,
+        url: '',
+        position: job.title || '',
+        company: job.company || '',
+        description: '',
+        status: 'Applied',
+        needsCheck: flags.join('; '),
+        emailLink: email.link,
+        latestEmail: '',
+      },
+      values,
+    ),
     job,
   };
 }
 
-// Returns { action: 'add'|'skip', reason, fields, job }. Errors from the services (with .kind)
-// are not caught: the caller decides whether to retry later or stop.
+function missingDetails(job) {
+  const missing = [];
+  if (!job.company) missing.push('company missing');
+  if (!job.title) missing.push('title missing');
+  return missing;
+}
+
+// Returns { action: 'add'|'update'|'skip', reason, fields, job }, and for an update also target, status
+// and note (see processUpdate). Errors from the services (with .kind) are not caught: the caller
+// decides whether to retry later or stop.
 function processEmail(email, deps) {
   const limits = thresholds();
-  const flags = [];
-
-  const confirmation = deps.jev.isConfirmation(email);
-  if (confirmation < limits.confirmNo) {
-    return skip(`not a confirmation (probability ${confirmation})`, NO_JOB);
+  const verdict = deps.jev.classify(email);
+  if (verdict.about < limits.confirmNo) {
+    return skip(`not about an application (probability ${verdict.about})`, NO_JOB);
   }
-  if (confirmation < limits.confirmYes) flags.push('unsure this is an application confirmation');
+  if (verdict.kind === 'other') {
+    return skip(`no status change (confidence ${verdict.confidence})`, NO_JOB);
+  }
+  return verdict.kind === 'confirmation'
+    ? processConfirmation(email, verdict, deps)
+    : processUpdate(email, verdict, deps);
+}
+
+// An application was received: add a row for it, unless it is already in the sheet.
+function processConfirmation(email, verdict, deps) {
+  const limits = thresholds();
+  const flags = [];
+  if (verdict.about < limits.confirmYes || verdict.confidence < limits.confirmYes) {
+    flags.push('unsure this is an application confirmation');
+  }
 
   const job = deps.deepseek.extractJob(email);
-  if (!job.company) flags.push('company missing');
-  if (!job.title) flags.push('title missing');
+  flags.push(...missingDetails(job));
   if (!job.company || !job.title) {
     // Without a title a duplicate cannot be ruled in or out, so still add the row, with a pointer.
     const companyRow = job.company ? findCompanyRow(deps.existingRows, job.company) : null;
     if (companyRow) flags.push(`company already in the sheet (row ${companyRow})`);
-    return addRow(email, job, '', '', flags);
+    return addRow(email, job, flags);
   }
 
   const duplicate = findDuplicate(deps.existingRows, job.company, job.title);
@@ -59,28 +84,80 @@ function processEmail(email, deps) {
   }
   if (duplicate) flags.push(`possible duplicate of row ${duplicate.row}`);
 
+  const posting = findPosting(job, deps, flags);
+  return addRow(email, job, flags, posting);
+}
+
+// An interview, rejection or offer: change the status of the row it is about, or add a row if there is
+// none. An update outcome has `target` (the existing row), `status` (null to leave it) and `note`
+// (text to add to Needs Check).
+function processUpdate(email, verdict, deps) {
+  const limits = thresholds();
+  const status = statusForKind(verdict.kind);
+  const flags = [];
+  if (verdict.about < limits.confirmYes) flags.push('unsure this is about an application');
+  if (verdict.confidence < limits.confirmYes) {
+    flags.push(`unsure this is ${verdict.kind === 'rejection' ? 'a' : 'an'} ${verdict.kind}`);
+  }
+
+  const match = deps.deepseek.matchRow(email, deps.existingRows);
+  const job = { company: match.company, title: match.title };
+  const { target, flag } = chooseRow(match, deps.existingRows);
+  if (flag) flags.push(flag);
+
+  if (!target) {
+    const missing = missingDetails(job);
+    flags.push(...missing);
+    // The posting is no use once the answer is no.
+    const posting = missing.length || verdict.kind === 'rejection' ? {} : findPosting(job, deps, flags);
+    // The date applied is not known: this email came later.
+    return addRow(email, job, flags, { date: '', status, emailLink: '', latestEmail: email.link, ...posting });
+  }
+
+  const change = (newStatus, note, reason) => ({
+    action: 'update', target, status: newStatus, note, reason: `row ${target.row}: ${reason}`, fields: null, job,
+  });
+  if (normalizeName(target.status) === normalizeName(status)) {
+    return skip(`row ${target.row} is already ${status}`, job);
+  }
+  if (canReplaceStatus(target.status, status)) {
+    const oldStatus = target.status || 'blank';
+    const note = flags.length ? `${flags.join('; ')} (was ${oldStatus})` : '';
+    return change(status, note, `${oldStatus} -> ${status}`);
+  }
+  // A rejection that names no role may well be about another application, so it is not worth a note.
+  if (!isFinalStatus(target.status) || (verdict.kind === 'rejection' && !job.title)) {
+    return skip(`row ${target.row} keeps its status`, job);
+  }
+  const conflict = `${verdict.kind} email arrived but status is ${target.status}`;
+  return change(null, [...flags, conflict].join('; '), conflict);
+}
+
+// The job's posting on the web as { url, description }, each '' if not found. Adds the reason to `flags`.
+function findPosting(job, deps, flags) {
+  const limits = thresholds();
   const results = deps.deepseek.search(`${job.company} ${job.title}`);
   const pick = deps.jev.pickPosting(job, results);
   const matched =
     pick.index !== null && pick.confidence >= limits.matchConfidence && pick.exists >= limits.matchExists;
   if (!matched) {
     flags.push('no confident matching posting');
-    return addRow(email, job, '', '', flags);
+    return { url: '', description: '' };
   }
   const url = results[pick.index].url;
 
   const page = deps.deepseek.fetchPage(url);
   if (!page) {
     flags.push('page could not be read');
-    return addRow(email, job, url, '', flags);
+    return { url, description: '' };
   }
   const lines = page.split('\n');
   const range = deps.deepseek.pickDescriptionLines(lines);
   if (!range) {
     flags.push('description not found');
-    return addRow(email, job, url, '', flags);
+    return { url, description: '' };
   }
-  return addRow(email, job, url, selectLines(lines, range.start, range.end), flags);
+  return { url, description: selectLines(lines, range.start, range.end) };
 }
 
 // Handle a list of emails, oldest first, until the deadline. `process(email, existingRows)` returns

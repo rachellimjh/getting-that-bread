@@ -1,4 +1,4 @@
-// Jev client: two judgments, "is this a confirmation?" and "which result is the posting?".
+// Jev client: two judgments, "what kind of email is this?" and "which result is the posting?".
 // Jev answers with probabilities; the thresholds that act on them live in settings.js.
 if (typeof require !== 'undefined') {
   var { postJson, fail } = require('./http.js');
@@ -6,18 +6,6 @@ if (typeof require !== 'undefined') {
 
 var JEV_URL = 'https://api.typesafe.ai/v1/systemone';
 var JEV_MODEL = 'jev-1.14.0';
-
-var CONFIRMED_QUESTION = {
-  type: 'noul',
-  instructions:
-    'Is this email confirming that the person has submitted an application for a specific job? ' +
-    'Answer no for job alerts, job recommendations, newsletters, rejections, interview invitations, ' +
-    'assessment invitations and any message about something else.',
-  criteria: {
-    true: 'The email says an application for a job was submitted or received.',
-    false: 'The email is anything else, such as a job alert, a rejection, an interview invitation or marketing.',
-  },
-};
 
 var ABOUT_QUESTION = {
   type: 'noul',
@@ -60,14 +48,6 @@ function makeJev(http, key) {
   function noulOf(answer) {
     if (!answer || typeof answer.noul !== 'number') throw fail('retryable', 'Jev reply was missing an answer');
     return answer.noul;
-  }
-
-  // Probability (0 to 1) that the email confirms a job application.
-  function isConfirmation(email) {
-    const answers = ask({ from: email.from, subject: email.subject, body: email.body }, {
-      confirmed: CONFIRMED_QUESTION,
-    });
-    return noulOf(answers.confirmed);
   }
 
   // What an email is, in one call: the probability (0 to 1) that it is about a job application, which
@@ -117,7 +97,7 @@ function makeJev(http, key) {
     return { index, confidence: match.confidence, exists: noulOf(answers.exists) };
   }
 
-  return { isConfirmation, classify, pickPosting };
+  return { classify, pickPosting };
 }
 
 if (typeof module !== 'undefined') {

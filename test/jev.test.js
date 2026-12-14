@@ -21,20 +21,6 @@ const results = [
   { title: 'Data Engineer - Acme', url: 'https://jobs.example/acme/1', summary: 'Build data pipelines' },
 ];
 
-test('isConfirmation asks Jev one yes/no question about the email and returns the probability', () => {
-  const { http, calls } = fakeHttp([jevReply({ confirmed: { type: 'noul', noul: 0.93 } })]);
-  const probability = makeJev(http, 'ts-key').isConfirmation(email);
-  assert.equal(probability, 0.93);
-  assert.equal(calls[0].url, 'https://api.typesafe.ai/v1/systemone');
-  assert.equal(calls[0].opts.headers.Authorization, 'Bearer ts-key');
-  const body = JSON.parse(calls[0].opts.body);
-  assert.equal(body.model, 'jev-1.14.0');
-  assert.deepEqual(body.state, { from: email.from, subject: email.subject, body: email.body });
-  assert.deepEqual(Object.keys(body.questions), ['confirmed']);
-  assert.equal(body.questions.confirmed.type, 'noul');
-  assert.ok(body.questions.confirmed.instructions.length > 0);
-});
-
 const classified = (about, kind, confidence) => ({
   about: { type: 'noul', noul: about },
   kind: { type: 'choice', choice: kind, confidence, probabilities: {} },
@@ -45,7 +31,11 @@ test('classify asks both questions about the email in a single call', () => {
   const verdict = makeJev(http, 'ts-key').classify(email);
   assert.deepEqual(verdict, { about: 0.95, kind: 'rejection', confidence: 0.9 });
   assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, 'https://api.typesafe.ai/v1/systemone');
+  assert.equal(calls[0].opts.headers.Authorization, 'Bearer ts-key');
   const body = JSON.parse(calls[0].opts.body);
+  assert.equal(body.model, 'jev-1.14.0');
+  assert.ok(body.questions.about.instructions.length > 0);
   assert.deepEqual(body.state, { from: email.from, subject: email.subject, body: email.body });
   assert.deepEqual(Object.keys(body.questions), ['about', 'kind']);
   assert.equal(body.questions.about.type, 'noul');
@@ -119,14 +109,14 @@ test('pickPosting makes no call when the search found nothing', () => {
 
 test('a bad key is a fatal error for both questions', () => {
   const first = fakeHttp([{ status: 401, text: '' }]);
-  assert.throws(() => makeJev(first.http, 'k').isConfirmation(email), (e) => e.kind === 'fatal');
+  assert.throws(() => makeJev(first.http, 'k').classify(email), (e) => e.kind === 'fatal');
   const second = fakeHttp([{ status: 401, text: '' }]);
   assert.throws(() => makeJev(second.http, 'k').pickPosting(job, results), (e) => e.kind === 'fatal');
 });
 
 test('a reply without the expected answers is a retryable error, not a crash', () => {
   const first = fakeHttp([jevReply({})]);
-  assert.throws(() => makeJev(first.http, 'k').isConfirmation(email), (e) => e.kind === 'retryable');
+  assert.throws(() => makeJev(first.http, 'k').classify(email), (e) => e.kind === 'retryable');
   const second = fakeHttp([jevReply({ match: { type: 'choice', choice: 'r0', confidence: 1, probabilities: {} } })]);
   assert.throws(() => makeJev(second.http, 'k').pickPosting(job, results), (e) => e.kind === 'retryable');
 });

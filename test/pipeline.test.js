@@ -14,18 +14,22 @@ const email = {
 
 const PAGE = 'Menu\nAbout the role\nYou will build pipelines\nFooter links';
 
+// What jev.classify answers. A confident confirmation unless told otherwise.
+const verdict = (overrides = {}) => ({ about: 0.95, kind: 'confirmation', confidence: 0.95, ...overrides });
+
 // Fake services with sensible defaults. `calls` records which steps ran, in order.
 function makeDeps({ jev = {}, deepseek = {}, existingRows = [] } = {}) {
   const calls = [];
   const results = [{ title: 'Data Engineer - Acme', url: 'https://jobs.example/acme/1', summary: 'Build pipelines' }];
   const fakes = {
     jev: {
-      isConfirmation: () => (calls.push('isConfirmation'), 0.95),
+      classify: () => (calls.push('classify'), verdict()),
       pickPosting: () => (calls.push('pickPosting'), { index: 0, confidence: 0.9, exists: 0.9 }),
       ...jev,
     },
     deepseek: {
       extractJob: () => (calls.push('extractJob'), { company: 'Acme', title: 'Data Engineer' }),
+      matchRow: () => (calls.push('matchRow'), { company: 'Acme', title: 'Data Engineer', sameCompany: [], sameRole: null }),
       search: (query) => (calls.push(`search:${query}`), results),
       fetchPage: (url) => (calls.push(`fetchPage:${url}`), PAGE),
       pickDescriptionLines: () => (calls.push('pickDescriptionLines'), { start: 2, end: 3 }),
@@ -50,15 +54,16 @@ test('processEmail adds a row with the posting URL and the description copied fr
     status: 'Applied',
     needsCheck: '',
     emailLink: email.link,
+    latestEmail: '',
   });
   assert.ok(calls.includes('search:Acme Data Engineer'));
 });
 
-test('processEmail skips an email Jev is confident is not a confirmation, without any further calls', () => {
-  const { deps, calls } = makeDeps({ jev: { isConfirmation: () => 0.1 } });
+test('processEmail skips an email Jev is confident is not about an application, without any further calls', () => {
+  const { deps, calls } = makeDeps({ jev: { classify: () => verdict({ about: 0.1 }) } });
   const outcome = processEmail(email, deps);
   assert.equal(outcome.action, 'skip');
-  assert.match(outcome.reason, /not a confirmation/);
+  assert.match(outcome.reason, /^not about an application/);
   assert.equal(outcome.fields, null);
   assert.deepEqual(calls, []);
 });
@@ -69,17 +74,19 @@ test('processEmail skips an exact duplicate, names the existing row and does not
   assert.equal(outcome.action, 'skip');
   assert.match(outcome.reason, /row 7/);
   assert.deepEqual(outcome.job, { company: 'Acme', title: 'Data Engineer' });
-  assert.deepEqual(calls, ['isConfirmation', 'extractJob']);
+  assert.deepEqual(calls, ['classify', 'extractJob']);
 });
 
 const ran = (calls, step) => calls.some((call) => call.startsWith(step));
 
 test('processEmail flags a row when Jev is unsure the email is a confirmation', () => {
-  const { deps } = makeDeps({ jev: { isConfirmation: () => 0.5 } });
-  const outcome = processEmail(email, deps);
-  assert.equal(outcome.action, 'add');
-  assert.equal(outcome.fields.needsCheck, 'unsure this is an application confirmation');
-  assert.equal(outcome.fields.url, 'https://jobs.example/acme/1');
+  for (const unsure of [{ about: 0.5 }, { confidence: 0.6 }, { about: 0.5, confidence: 0.6 }]) {
+    const { deps } = makeDeps({ jev: { classify: () => verdict(unsure) } });
+    const outcome = processEmail(email, deps);
+    assert.equal(outcome.action, 'add');
+    assert.equal(outcome.fields.needsCheck, 'unsure this is an application confirmation', JSON.stringify(unsure));
+    assert.equal(outcome.fields.url, 'https://jobs.example/acme/1');
+  }
 });
 
 test('processEmail flags a missing title and does not search', () => {
@@ -170,7 +177,7 @@ test('processEmail keeps the URL but flags a page with no description found', ()
 
 test('processEmail joins several flags with "; " in the order the steps run', () => {
   const { deps } = makeDeps({
-    jev: { isConfirmation: () => 0.5, pickPosting: () => ({ index: null, confidence: 0.9, exists: 0.9 }) },
+    jev: { classify: () => verdict({ about: 0.5 }), pickPosting: () => ({ index: null, confidence: 0.9, exists: 0.9 }) },
     existingRows: [{ row: 4, company: 'Acme', title: 'Software Engineer' }],
   });
   assert.equal(
@@ -181,11 +188,157 @@ test('processEmail joins several flags with "; " in the order the steps run', ()
 
 test('processEmail passes errors from the services up unchanged', () => {
   const retryable = fail('retryable', 'rate limited');
-  const first = makeDeps({ jev: { isConfirmation: () => { throw retryable; } } });
+  const first = makeDeps({ jev: { classify: () => { throw retryable; } } });
   assert.throws(() => processEmail(email, first.deps), (e) => e === retryable);
   const fatal = fail('fatal', 'no balance');
   const second = makeDeps({ deepseek: { search: () => { throw fatal; } } });
   assert.throws(() => processEmail(email, second.deps), (e) => e === fatal);
+});
+
+// ---- processEmail: interview, rejection and offer emails ----
+
+const twoRows = (status = 'Applied') => [
+  { row: 3, company: 'Acme', title: 'Analyst', status: 'Pending Interview' },
+  { row: 4, company: 'Acme', title: 'Data Engineer', status },
+];
+const namesRole = { company: 'Acme', title: 'Data Engineer', sameCompany: [3, 4], sameRole: 4 };
+const namesNoRole = { company: 'Acme', title: null, sameCompany: [3, 4], sameRole: null };
+
+// Handles an email of this kind. `match` is what DeepSeek finds, `rows` what the sheet holds.
+function update(kind, { match = namesRole, rows = twoRows(), sure = {} } = {}) {
+  const { deps, calls } = makeDeps({ jev: { classify: () => verdict({ kind, ...sure }) }, existingRows: rows });
+  deps.deepseek.matchRow = () => (calls.push('matchRow'), match);
+  return { outcome: processEmail(email, deps), calls };
+}
+
+test('processEmail skips other news about an application without any further calls', () => {
+  const { outcome, calls } = update('other');
+  assert.equal(outcome.action, 'skip');
+  assert.match(outcome.reason, /^no status change/);
+  assert.deepEqual(calls, []);
+});
+
+test('processEmail updates the status of the row a rejection is about, with one DeepSeek call', () => {
+  const rows = twoRows();
+  const { outcome, calls } = update('rejection', { rows });
+  assert.deepEqual(outcome, {
+    action: 'update',
+    target: rows[1],
+    status: 'Rejected',
+    note: '',
+    reason: 'row 4: Applied -> Rejected',
+    fields: null,
+    job: { company: 'Acme', title: 'Data Engineer' },
+  });
+  assert.deepEqual(calls, ['matchRow']);
+});
+
+test('processEmail sets Pending Interview for an interview and Offer for an offer', () => {
+  assert.equal(update('interview').outcome.status, 'Pending Interview');
+  assert.equal(update('offer').outcome.status, 'Offer');
+});
+
+test('processEmail shows the matcher the rows that are in the sheet', () => {
+  const rows = twoRows();
+  const { deps } = makeDeps({ jev: { classify: () => verdict({ kind: 'rejection' }) }, existingRows: rows });
+  let received;
+  deps.deepseek.matchRow = (...args) => ((received = args), namesRole);
+  processEmail(email, deps);
+  assert.deepEqual(received, [email, rows]);
+});
+
+test('processEmail notes a guessed row together with its old status', () => {
+  const { outcome } = update('rejection', { match: namesNoRole });
+  assert.equal(outcome.target.row, 4);
+  assert.equal(outcome.status, 'Rejected');
+  assert.equal(outcome.note, 'role not named, guessed this row (was Applied)');
+});
+
+test('processEmail notes what Jev was unsure of, with the old status once at the end', () => {
+  const note = (kind, options) => update(kind, options).outcome.note;
+  assert.equal(note('rejection', { sure: { about: 0.5 } }), 'unsure this is about an application (was Applied)');
+  assert.equal(note('rejection', { sure: { confidence: 0.6 } }), 'unsure this is a rejection (was Applied)');
+  assert.equal(note('interview', { sure: { confidence: 0.6 } }), 'unsure this is an interview (was Applied)');
+  assert.equal(note('offer', { sure: { confidence: 0.6 }, rows: twoRows('') }), 'unsure this is an offer (was blank)');
+  assert.equal(
+    note('rejection', { sure: { about: 0.5, confidence: 0.6 }, match: namesNoRole }),
+    'unsure this is about an application; unsure this is a rejection; role not named, guessed this row (was Applied)',
+  );
+});
+
+test('processEmail skips an update when the row already has that status', () => {
+  const { outcome } = update('rejection', { rows: twoRows('rejected ') });
+  assert.equal(outcome.action, 'skip');
+  assert.equal(outcome.reason, 'row 4 is already Rejected');
+  assert.deepEqual(outcome.job, { company: 'Acme', title: 'Data Engineer' });
+});
+
+test('processEmail keeps a final status, but notes an email that says otherwise', () => {
+  const cases = [
+    ['interview', 'Rejected', 'interview email arrived but status is Rejected'],
+    ['offer', 'Rejected', 'offer email arrived but status is Rejected'],
+    ['rejection', 'Offer', 'rejection email arrived but status is Offer'],
+  ];
+  for (const [kind, status, note] of cases) {
+    const { outcome } = update(kind, { rows: twoRows(status) });
+    assert.equal(outcome.action, 'update', note);
+    assert.equal(outcome.status, null, note);
+    assert.equal(outcome.note, note);
+    assert.equal(outcome.reason, `row 4: ${note}`);
+  }
+});
+
+test('processEmail notes an interview but not a rejection when every row is final and no role is named', () => {
+  const rows = [{ ...twoRows()[0], status: 'Rejected' }, { ...twoRows()[1], status: 'Offer' }];
+  const interview = update('interview', { rows, match: namesNoRole }).outcome;
+  assert.equal(interview.status, null);
+  assert.equal(interview.note, 'role not named, guessed this row; interview email arrived but status is Offer');
+  const rejection = update('rejection', { rows, match: namesNoRole }).outcome;
+  assert.equal(rejection.action, 'skip');
+  assert.equal(rejection.reason, 'row 4 keeps its status');
+});
+
+test("processEmail leaves the owner's own wording alone when an interview email arrives", () => {
+  const { outcome } = update('interview', { rows: twoRows('Interviewed, pending results') });
+  assert.equal(outcome.action, 'skip');
+  assert.equal(outcome.reason, 'row 4 keeps its status');
+});
+
+test('processEmail adds a row for an interview that is not in the sheet, and looks up the posting', () => {
+  const { outcome } = update('interview', { rows: [], match: { ...namesRole, sameCompany: [], sameRole: null } });
+  assert.equal(outcome.action, 'add');
+  assert.deepEqual(outcome.fields, {
+    date: '',
+    url: 'https://jobs.example/acme/1',
+    position: 'Data Engineer',
+    company: 'Acme',
+    description: 'About the role\nYou will build pipelines',
+    status: 'Pending Interview',
+    needsCheck: 'no earlier application found',
+    emailLink: '',
+    latestEmail: email.link,
+  });
+});
+
+test('processEmail adds a row for a rejection that is not in the sheet without looking up the posting', () => {
+  const { outcome, calls } = update('rejection', { match: { ...namesRole, title: 'Designer', sameRole: null } });
+  assert.equal(outcome.action, 'add');
+  assert.equal(outcome.fields.status, 'Rejected');
+  assert.equal(outcome.fields.needsCheck, 'possible duplicate of row 3');
+  assert.equal(outcome.fields.url, '');
+  assert.equal(outcome.fields.description, '');
+  assert.deepEqual(calls, ['matchRow']);
+});
+
+test('processEmail flags what an update email leaves out when it adds a row, and does not search', () => {
+  const nothing = { company: null, title: null, sameCompany: [], sameRole: null };
+  const { outcome, calls } = update('offer', { rows: [], match: nothing, sure: { confidence: 0.6 } });
+  assert.equal(outcome.fields.needsCheck, 'unsure this is an offer; no earlier application found; company missing; title missing');
+  assert.equal(outcome.fields.company, '');
+  assert.deepEqual(calls, ['matchRow']);
+  const untitled = update('offer', { rows: [], match: { ...nothing, company: 'Acme' } });
+  assert.equal(untitled.outcome.fields.needsCheck, 'no earlier application found; title missing');
+  assert.ok(!ran(untitled.calls, 'search'));
 });
 
 // ---- runBatch ----
