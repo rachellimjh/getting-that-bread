@@ -62,6 +62,55 @@ test('extractJob passes a fatal error such as no balance up to the caller', () =
   assert.throws(() => makeDeepSeek(http, 'k').extractJob(email), (e) => e.kind === 'fatal');
 });
 
+const updateEmail = { ...email, subject: 'An update from GovTech', body: 'We will not be moving forward.' };
+const sheetRows = [
+  { row: 3, company: 'BCG', title: 'AI Engineer', status: 'Pending Interview' },
+  { row: 4, company: 'BCG', title: 'AI Scientist', status: 'Applied' },
+  { row: 5, company: 'Govtech', title: 'TAP', status: 'Applied' },
+  { row: 6, company: ' ', title: 'Mystery role', status: 'Applied' },
+];
+const matchReply = (reply) => {
+  const { http } = fakeHttp([chatReply(typeof reply === 'string' ? reply : JSON.stringify(reply))]);
+  return makeDeepSeek(http, 'k').matchRow(updateEmail, sheetRows);
+};
+
+test('matchRow sends the email and the rows in one call, without statuses or rows that have no company', () => {
+  const { http, calls } = fakeHttp([chatReply('{"company":null,"title":null,"sameCompany":[],"sameRole":null}')]);
+  makeDeepSeek(http, 'k').matchRow(updateEmail, sheetRows);
+  assert.equal(calls.length, 1);
+  const messages = JSON.parse(calls[0].opts.body).messages;
+  assert.match(messages[0].content, /json/i);
+  const sent = messages[1].content;
+  for (const text of ['An update from GovTech', 'We will not be moving forward.', 'BCG', 'AI Engineer', 'AI Scientist', 'Govtech', 'TAP']) {
+    assert.ok(sent.includes(text), text);
+  }
+  for (const number of [3, 4, 5]) assert.match(sent, new RegExp(`\\b${number}\\b`));
+  assert.ok(!sent.includes('Mystery role'));
+  assert.ok(!sent.includes('Pending Interview'));
+});
+
+test('matchRow returns the row of the same employer under another name', () => {
+  const reply = { company: 'Government Technology Agency', title: 'TAP', sameCompany: [5], sameRole: 5 };
+  assert.deepEqual(matchReply(reply), reply);
+});
+
+test('matchRow drops row numbers that were not sent', () => {
+  const found = matchReply({ company: 'BCG', title: 'AI Engineer', sameCompany: [3, 99, '4', 6], sameRole: 99 });
+  assert.deepEqual(found, { company: 'BCG', title: 'AI Engineer', sameCompany: [3], sameRole: null });
+});
+
+test('matchRow ignores a role row that does not fit the rest of the reply', () => {
+  assert.equal(matchReply({ company: 'BCG', title: 'TAP', sameCompany: [3, 4], sameRole: 5 }).sameRole, null);
+  assert.equal(matchReply({ company: 'BCG', title: null, sameCompany: [3, 4], sameRole: 3 }).sameRole, null);
+});
+
+test('matchRow finds nothing when the reply is not usable', () => {
+  const nothing = { company: null, title: null, sameCompany: [], sameRole: null };
+  for (const reply of ['Sorry, I cannot do that.', '["a"]', '{}', '{"sameCompany":5}']) {
+    assert.deepEqual(matchReply(reply), nothing, reply);
+  }
+});
+
 test('pickDescriptionLines sends numbered lines and returns the range the model picks', () => {
   const { http, calls } = fakeHttp([chatReply('{"start":2,"end":3}')]);
   const range = makeDeepSeek(http, 'k').pickDescriptionLines(['menu', 'About the role', 'You will build things']);

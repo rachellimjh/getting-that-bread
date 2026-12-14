@@ -13,6 +13,14 @@ var EXTRACT_PROMPT =
   '{"company": "Acme", "title": "Data Engineer"}. "company" is the employer the person applied to. ' +
   '"title" is the exact job title they applied for. Use null for anything the email does not clearly state.';
 
+var MATCH_PROMPT =
+  'You read an email about a job application and find the application in a list of rows from a spreadsheet. ' +
+  'Reply only with json like {"company": "Acme", "title": "Data Engineer", "sameCompany": [3, 7], "sameRole": 7}. ' +
+  '"company" is the employer. "title" is the exact job title the email names. Use null for either one if the ' +
+  'email does not clearly state it. "sameCompany" lists the number of every row with that employer, also when ' +
+  'the row uses another name or an abbreviation for it, or [] if there is none. "sameRole" is the number of the ' +
+  'one row for the job the email names, or null if the email names no job or no row fits it.';
+
 var LINES_PROMPT =
   'You are given a web page split into numbered lines. Find the job description: the responsibilities and ' +
   'requirements of the role. Leave out site navigation, footers, cookie notices and other jobs. ' +
@@ -21,6 +29,10 @@ var LINES_PROMPT =
 
 function textOrNull(value) {
   return typeof value === 'string' && value.trim() ? value.trim() : null;
+}
+
+function emailAsText(email) {
+  return `From: ${email.from}\nSubject: ${email.subject}\n\n${email.body}`;
 }
 
 function makeDeepSeek(http, key) {
@@ -52,8 +64,23 @@ function makeDeepSeek(http, key) {
 
   // { company, title }, each null when the email does not clearly say.
   function extractJob(email) {
-    const parsed = chatJson(EXTRACT_PROMPT, `From: ${email.from}\nSubject: ${email.subject}\n\n${email.body}`) || {};
+    const parsed = chatJson(EXTRACT_PROMPT, emailAsText(email)) || {};
     return { company: textOrNull(parsed.company), title: textOrNull(parsed.title) };
+  }
+
+  // Which of `rows` an email is about: { company, title, sameCompany, sameRole }. sameCompany holds the
+  // row numbers of that employer, sameRole the one for the job named, or null. The model can make up
+  // numbers, so only those of rows it was sent are kept. chooseRow in status.js makes the decision.
+  function matchRow(email, rows) {
+    const sent = rows.filter((row) => row.company.trim());
+    const list = sent.map(({ row, company, title }) => JSON.stringify({ row, company, title })).join('\n');
+    const parsed = chatJson(MATCH_PROMPT, `Rows:\n${list || '(none)'}\n\nEmail:\n${emailAsText(email)}`) || {};
+    const title = textOrNull(parsed.title);
+    const sameCompany = (Array.isArray(parsed.sameCompany) ? parsed.sameCompany : []).filter((number) =>
+      sent.some((row) => row.row === number),
+    );
+    const sameRole = title && sameCompany.includes(parsed.sameRole) ? parsed.sameRole : null;
+    return { company: textOrNull(parsed.company), title, sameCompany, sameRole };
   }
 
   // { start, end } (1-based, inclusive) of the job description within `lines`, or null.
@@ -88,7 +115,7 @@ function makeDeepSeek(http, key) {
     return reply && reply.content ? reply.content : null;
   }
 
-  return { extractJob, pickDescriptionLines, search, fetchPage };
+  return { extractJob, matchRow, pickDescriptionLines, search, fetchPage };
 }
 
 if (typeof module !== 'undefined') {
