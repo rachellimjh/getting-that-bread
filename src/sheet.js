@@ -6,7 +6,10 @@ if (typeof require !== 'undefined') {
 var DESCRIPTION_MAX = 5000;
 
 function REQUIRED_HEADERS() {
-  return ['Date Applied', 'URL', 'Position', 'Company', 'Job Description', 'Status', 'Needs Check', 'Email Link'];
+  return [
+    'Date Applied', 'URL', 'Position', 'Company', 'Job Description', 'Status', 'Needs Check', 'Email Link',
+    'Latest Email',
+  ];
 }
 
 function headerIndexes(headerRow) {
@@ -61,7 +64,23 @@ function buildRow(map, fields) {
   row[map['Status']] = safeCellText(fields.status);
   row[map['Needs Check']] = safeCellText(fields.needsCheck);
   row[map['Email Link']] = safeCellText(fields.emailLink);
+  row[map['Latest Email']] = safeCellText(fields.latestEmail || '');
   return row;
+}
+
+// Needs Check text with a note added after what is there, unless it already says so.
+function addNote(existing, note) {
+  if (!note || `; ${existing}; `.includes(`; ${note}; `)) return existing;
+  return existing ? `${existing}; ${note}` : note;
+}
+
+// Whether a row read just now still holds the application it held when the run started. The owner may
+// have sorted or inserted rows since.
+function rowStillMatches(values, map, target) {
+  return (
+    normalizeName(String(values[map['Company']])) === normalizeName(target.company) &&
+    normalizeName(String(values[map['Position']])) === normalizeName(target.title)
+  );
 }
 
 // 'exact': same company and title. 'possible': same company, different title (e.g. "FDE").
@@ -93,6 +112,8 @@ if (typeof module !== 'undefined') {
     missingHeaders,
     headerCount,
     buildRow,
+    addNote,
+    rowStillMatches,
     findDuplicate,
     findCompanyRow,
   };

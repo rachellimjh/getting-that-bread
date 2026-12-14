@@ -6,14 +6,16 @@ const {
   missingHeaders,
   headerCount,
   buildRow,
+  addNote,
+  rowStillMatches,
   findDuplicate,
   findCompanyRow,
 } = require('../src/sheet.js');
 
-// The sheet's real header order once the two new columns have been added.
+// The sheet's real header order once setup has added the script's own columns.
 const HEADER_ROW = [
   'Date Applied', 'URL', 'Position', 'Company', 'Job Description', 'Status',
-  'Salary', 'Resume points used', 'Comments', 'Needs Check', 'Email Link',
+  'Salary', 'Resume points used', 'Comments', 'Needs Check', 'Email Link', 'Latest Email',
 ];
 
 const fields = (overrides = {}) => ({
@@ -25,12 +27,14 @@ const fields = (overrides = {}) => ({
   status: 'Applied',
   needsCheck: '',
   emailLink: 'https://mail.google.com/mail/u/0/#all/abc',
+  latestEmail: '',
   ...overrides,
 });
 
 test('the required headers match the design', () => {
   assert.deepEqual(REQUIRED_HEADERS(), [
     'Date Applied', 'URL', 'Position', 'Company', 'Job Description', 'Status', 'Needs Check', 'Email Link',
+    'Latest Email',
   ]);
 });
 
@@ -43,7 +47,7 @@ test('mapHeaders finds each required column by name', () => {
 });
 
 test('mapHeaders ignores case and stray spaces in the sheet headers', () => {
-  const map = mapHeaders([' date applied ', 'url', 'POSITION', 'company ', 'Job Description', 'status', 'needs check', 'Email Link']);
+  const map = mapHeaders([' date applied ', 'url', 'POSITION', 'company ', 'Job Description', 'status', 'needs check', 'Email Link', 'latest email']);
   assert.equal(map['Date Applied'], 0);
   assert.equal(map['Position'], 2);
   assert.equal(map['Company'], 3);
@@ -63,14 +67,18 @@ test('missingHeaders lists every required header for a brand-new, empty tab', ()
 });
 
 test('missingHeaders lists only what an existing tab lacks, and nothing for a complete one', () => {
-  assert.deepEqual(missingHeaders(HEADER_ROW.slice(0, 9)), ['Needs Check', 'Email Link']);
-  assert.deepEqual(missingHeaders(['Date Applied', 'URL', 'Position', 'Company']), ['Job Description', 'Status', 'Needs Check', 'Email Link']);
+  assert.deepEqual(missingHeaders(HEADER_ROW.slice(0, 9)), ['Needs Check', 'Email Link', 'Latest Email']);
+  assert.deepEqual(missingHeaders(['Date Applied', 'URL', 'Position', 'Company']), ['Job Description', 'Status', 'Needs Check', 'Email Link', 'Latest Email']);
   assert.deepEqual(missingHeaders(HEADER_ROW), []);
 });
 
 test('missingHeaders ignores case and stray spaces, and extra columns of the owner\'s', () => {
-  assert.deepEqual(missingHeaders([...HEADER_ROW.slice(0, 9), ' needs check ']), ['Email Link']);
+  assert.deepEqual(missingHeaders([...HEADER_ROW.slice(0, 9), ' needs check ']), ['Email Link', 'Latest Email']);
   assert.deepEqual(missingHeaders([...HEADER_ROW, 'Interview Date']), []);
+});
+
+test('missingHeaders asks only for Latest Email in a tab set up before status updates', () => {
+  assert.deepEqual(missingHeaders(HEADER_ROW.slice(0, 11)), ['Latest Email']);
 });
 
 test('headerCount is the position of the last non-empty header, so new ones go after it', () => {
@@ -82,7 +90,7 @@ test('headerCount is the position of the last non-empty header, so new ones go a
 
 test('buildRow puts each value in its column and leaves the owner\'s columns empty', () => {
   const row = buildRow(mapHeaders(HEADER_ROW), fields());
-  assert.equal(row.length, 11);
+  assert.equal(row.length, 12);
   assert.equal(row[0].getTime(), new Date('2026-11-25').getTime());
   assert.equal(row[1], 'https://jobs.example/acme/1');
   assert.equal(row[2], 'Data Engineer');
@@ -97,6 +105,42 @@ test('buildRow puts each value in its column and leaves the owner\'s columns emp
 test('buildRow writes needs-check reasons into Needs Check', () => {
   const row = buildRow(mapHeaders(HEADER_ROW), fields({ needsCheck: 'title missing' }));
   assert.equal(row[9], 'title missing');
+});
+
+test('buildRow writes the latest email link, and leaves it empty when there is none', () => {
+  const map = mapHeaders(HEADER_ROW);
+  const link = 'https://mail.google.com/mail/u/0/#all/def';
+  assert.equal(buildRow(map, fields({ latestEmail: link }))[11], link);
+  assert.equal(buildRow(map, fields({ latestEmail: undefined }))[11], '');
+});
+
+test('buildRow leaves Date Applied empty when the date is not known', () => {
+  assert.equal(buildRow(mapHeaders(HEADER_ROW), fields({ date: '' }))[0], '');
+});
+
+test('addNote adds to what is already in Needs Check', () => {
+  assert.equal(addNote('', 'a'), 'a');
+  assert.equal(addNote('a', 'b'), 'a; b');
+  assert.equal(addNote('a', ''), 'a');
+});
+
+test('addNote does not repeat a note that is already there', () => {
+  assert.equal(addNote('a; b', 'b'), 'a; b');
+  assert.equal(addNote('a; b; c', 'b; c'), 'a; b; c');
+  assert.equal(addNote('title missing too', 'title missing'), 'title missing too; title missing');
+});
+
+test('rowStillMatches accepts the same company and position ignoring case and spacing', () => {
+  const map = mapHeaders(HEADER_ROW);
+  const values = buildRow(map, fields());
+  assert.equal(rowStillMatches(values, map, { row: 4, company: 'ACME ', title: 'data  engineer', status: 'Applied' }), true);
+});
+
+test('rowStillMatches rejects a row that now holds another application', () => {
+  const map = mapHeaders(HEADER_ROW);
+  const values = buildRow(map, fields({ company: 'BCG', position: 'AI Engineer' }));
+  assert.equal(rowStillMatches(values, map, { row: 4, company: 'BCG', title: 'AI Scientist', status: 'Applied' }), false);
+  assert.equal(rowStillMatches(values, map, { row: 4, company: 'UBS', title: 'AI Engineer', status: 'Applied' }), false);
 });
 
 test('buildRow cuts the job description to 5,000 characters', () => {
