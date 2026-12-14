@@ -162,12 +162,14 @@ function findPosting(job, deps, flags) {
 
 // Handle a list of emails, oldest first, until the deadline. `process(email, existingRows)` returns
 // an Outcome (normally processEmail with its services). Rows added here join `existingRows` at once,
-// so a second email for the same application is caught as a duplicate, in preview mode too.
+// so a second email for the same application is caught as a duplicate, in preview mode too. Updated
+// statuses are tracked there as well. `updateRow(target, change)` throws a retryable error if the row
+// has moved since the run started.
 // A retryable error is logged and the email left for the next run; any other error stops the run.
 function runBatch(args) {
-  const { emails, processed, existingRows, process, writeRow, writeLog, now, deadline, preview } = args;
+  const { emails, processed, existingRows, process, writeRow, updateRow, writeLog, now, deadline, preview } = args;
   let nextRow = args.nextRow;
-  const summary = { added: 0, skipped: 0, retried: 0, stoppedEarly: false };
+  const summary = { added: 0, updated: 0, skipped: 0, retried: 0, stoppedEarly: false };
 
   for (const email of emails) {
     if (processed.has(email.id)) continue;
@@ -180,6 +182,9 @@ function runBatch(args) {
     let outcome;
     try {
       outcome = process(email, existingRows);
+      if (outcome.action === 'update' && !preview) {
+        updateRow(outcome.target, { status: outcome.status, note: outcome.note, link: email.link });
+      }
     } catch (error) {
       if (error.kind !== 'retryable') throw error;
       writeLog({ ...entry, outcome: 'retry', reason: error.message }, preview);
@@ -191,9 +196,14 @@ function runBatch(args) {
     entry.title = outcome.job.title;
     if (outcome.action === 'add') {
       if (!preview) writeRow(outcome.fields);
-      existingRows.push({ row: nextRow++, company: outcome.job.company, title: outcome.job.title });
+      const { company, position, status } = outcome.fields;
+      existingRows.push({ row: nextRow++, company, title: position, status });
       writeLog({ ...entry, url: outcome.fields.url, outcome: 'added', reason: outcome.reason }, preview);
       summary.added++;
+    } else if (outcome.action === 'update') {
+      if (outcome.status) outcome.target.status = outcome.status;
+      writeLog({ ...entry, outcome: 'updated', reason: outcome.reason }, preview);
+      summary.updated++;
     } else {
       writeLog({ ...entry, outcome: 'skipped', reason: outcome.reason }, preview);
       summary.skipped++;

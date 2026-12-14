@@ -12,7 +12,7 @@ function logText(value) {
   return safeCellText(value == null ? '' : String(value));
 }
 
-// entry: { id, date, subject, company, title, url, outcome: 'added'|'skipped'|'retry', reason }
+// entry: { id, date, subject, company, title, url, outcome: 'added'|'updated'|'skipped'|'retry', reason }
 function buildLogRow(entry, preview) {
   return [
     entry.id,
@@ -27,19 +27,23 @@ function buildLogRow(entry, preview) {
   ];
 }
 
-// Emails never to look at again: really added or skipped (not retries, not previews), plus any email
-// that already has a row in the sheet, found by its Email Link. The second source covers a run that
+// Emails never to look at again: really added, updated or skipped (not retries, not previews), plus any
+// email linked from a row in the sheet (Email Link or Latest Email). The second source covers a run that
 // was cut off after writing a row but before logging it. IDs are always compared as text, because
 // Sheets turns an all-digit ID into a number.
+// Emails skipped as "not a confirmation" date from before status updates, and may be a rejection or an
+// interview. They are looked at once more; skips are worded differently now, so it does not repeat.
 function processedIds(logRows, emailLinks) {
   const headers = LOG_HEADERS();
   const idColumn = headers.indexOf('Message ID');
   const outcomeColumn = headers.indexOf('Outcome');
+  const reasonColumn = headers.indexOf('Reason');
   const previewColumn = headers.indexOf('Preview');
   const ids = new Set();
   for (const row of logRows) {
-    const handled = row[outcomeColumn] === 'added' || row[outcomeColumn] === 'skipped';
-    if (handled && row[previewColumn] !== 'preview') ids.add(String(row[idColumn]));
+    const handled = ['added', 'updated', 'skipped'].includes(row[outcomeColumn]);
+    const outdated = String(row[reasonColumn]).startsWith('not a confirmation');
+    if (handled && !outdated && row[previewColumn] !== 'preview') ids.add(String(row[idColumn]));
   }
   for (const link of emailLinks || []) {
     const id = emailIdFromLink(link);

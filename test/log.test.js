@@ -60,6 +60,21 @@ test('processedIds counts real added and skipped emails but not retries or previ
   assert.deepEqual([...processedIds(rows)].sort(), ['added-real', 'skipped-real']);
 });
 
+test('processedIds counts real updated emails but not previewed ones', () => {
+  const rows = [
+    buildLogRow(entry({ id: 'updated-real', outcome: 'updated' }), false),
+    buildLogRow(entry({ id: 'updated-preview', outcome: 'updated' }), true),
+  ];
+  assert.deepEqual([...processedIds(rows)], ['updated-real']);
+});
+
+test('processedIds lets an email skipped before status updates existed be checked once more', () => {
+  const old = buildLogRow(entry({ id: 'm1', outcome: 'skipped', reason: 'not a confirmation (probability 0.01)' }), false);
+  assert.equal(processedIds([old]).has('m1'), false);
+  const rechecked = buildLogRow(entry({ id: 'm1', outcome: 'skipped', reason: 'not about an application (probability 0.02)' }), false);
+  assert.equal(processedIds([old, rechecked]).has('m1'), true);
+});
+
 test('processedIds copes with a message ID that Sheets stored as a number', () => {
   // Rows as Sheets returns them: an all-digit ID comes back as a number, not text.
   const rows = [[1234567890123456, new Date('2026-11-25'), 'subject', '', '', '', 'added', 'added', '']];

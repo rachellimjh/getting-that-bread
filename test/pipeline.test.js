@@ -348,7 +348,7 @@ const emailWith = (id) => ({ ...email, id, link: `https://mail.google.com/mail/u
 const addOutcome = () => ({
   action: 'add',
   reason: 'added',
-  fields: { url: 'https://jobs.example/1', position: 'Data Engineer', company: 'Acme' },
+  fields: { url: 'https://jobs.example/1', position: 'Data Engineer', company: 'Acme', status: 'Applied' },
   job: { company: 'Acme', title: 'Data Engineer' },
 });
 
@@ -356,6 +356,7 @@ const addOutcome = () => ({
 function batch(overrides = {}) {
   const rows = [];
   const logs = [];
+  const updates = [];
   const args = {
     emails: [emailWith('m1')],
     processed: new Set(),
@@ -363,13 +364,14 @@ function batch(overrides = {}) {
     nextRow: 15,
     process: () => addOutcome(),
     writeRow: (fields) => rows.push(fields),
+    updateRow: (target, change) => updates.push({ row: target.row, ...change }),
     writeLog: (entry, preview) => logs.push({ entry, preview }),
     now: () => 0,
     deadline: 1000,
     preview: false,
     ...overrides,
   };
-  return { args, rows, logs, run: () => runBatch(args) };
+  return { args, rows, logs, updates, run: () => runBatch(args) };
 }
 
 test('runBatch does not process emails that were already handled', () => {
@@ -386,7 +388,7 @@ test('runBatch does not process emails that were already handled', () => {
 test('runBatch writes the row and a log entry for an added email, and remembers it for duplicate checks', () => {
   const { args, rows, logs, run } = batch();
   const summary = run();
-  assert.deepEqual(summary, { added: 1, skipped: 0, retried: 0, stoppedEarly: false });
+  assert.deepEqual(summary, { added: 1, updated: 0, skipped: 0, retried: 0, stoppedEarly: false });
   assert.equal(rows.length, 1);
   assert.equal(rows[0].company, 'Acme');
   assert.equal(logs.length, 1);
@@ -401,14 +403,14 @@ test('runBatch writes the row and a log entry for an added email, and remembers 
     outcome: 'added',
     reason: 'added',
   });
-  assert.deepEqual(args.existingRows, [{ row: 15, company: 'Acme', title: 'Data Engineer' }]);
+  assert.deepEqual(args.existingRows, [{ row: 15, company: 'Acme', title: 'Data Engineer', status: 'Applied' }]);
 });
 
 test('runBatch only logs a skipped email', () => {
   const { rows, logs, run } = batch({
     process: () => ({ action: 'skip', reason: 'duplicate of row 3', fields: null, job: { company: 'Acme', title: 'Data Engineer' } }),
   });
-  assert.deepEqual(run(), { added: 0, skipped: 1, retried: 0, stoppedEarly: false });
+  assert.deepEqual(run(), { added: 0, updated: 0, skipped: 1, retried: 0, stoppedEarly: false });
   assert.equal(rows.length, 0);
   assert.equal(logs[0].entry.outcome, 'skipped');
   assert.equal(logs[0].entry.reason, 'duplicate of row 3');
@@ -421,7 +423,7 @@ test('runBatch in preview mode logs but never writes a row, and still tracks the
   assert.equal(rows.length, 0);
   assert.equal(logs[0].preview, true);
   assert.equal(logs[0].entry.outcome, 'added');
-  assert.deepEqual(args.existingRows, [{ row: 15, company: 'Acme', title: 'Data Engineer' }]);
+  assert.deepEqual(args.existingRows, [{ row: 15, company: 'Acme', title: 'Data Engineer', status: 'Applied' }]);
 });
 
 test('runBatch logs a retryable error as a retry and carries on with the next email', () => {
@@ -432,7 +434,7 @@ test('runBatch logs a retryable error as a retry and carries on with the next em
       return addOutcome();
     },
   });
-  assert.deepEqual(run(), { added: 1, skipped: 0, retried: 1, stoppedEarly: false });
+  assert.deepEqual(run(), { added: 1, updated: 0, skipped: 0, retried: 1, stoppedEarly: false });
   assert.equal(logs[0].entry.outcome, 'retry');
   assert.equal(logs[0].entry.reason, 'rate limited');
   assert.equal(logs[1].entry.outcome, 'added');
@@ -481,4 +483,87 @@ test('runBatch skips the second of two emails confirming the same application', 
     assert.equal(logs[1].entry.outcome, 'skipped');
     assert.match(logs[1].entry.reason, /duplicate of row 15/);
   }
+});
+
+const updateOutcome = (target, overrides = {}) => ({
+  action: 'update',
+  target,
+  status: 'Rejected',
+  note: 'a note',
+  reason: 'row 4: Applied -> Rejected',
+  fields: null,
+  job: { company: 'Acme', title: 'Data Engineer' },
+  ...overrides,
+});
+
+test('runBatch updates the row and logs it, without adding one', () => {
+  const existingRows = twoRows();
+  const { rows, logs, updates, run } = batch({ existingRows, process: () => updateOutcome(existingRows[1]) });
+  assert.deepEqual(run(), { added: 0, updated: 1, skipped: 0, retried: 0, stoppedEarly: false });
+  assert.deepEqual(updates, [{ row: 4, status: 'Rejected', note: 'a note', link: emailWith('m1').link }]);
+  assert.equal(rows.length, 0);
+  assert.equal(logs.length, 1);
+  assert.equal(logs[0].entry.outcome, 'updated');
+  assert.equal(logs[0].entry.reason, 'row 4: Applied -> Rejected');
+  assert.equal(logs[0].entry.company, 'Acme');
+  assert.equal(existingRows[1].status, 'Rejected');
+});
+
+test('runBatch in preview mode logs an update but leaves the sheet alone, and still tracks the status', () => {
+  const existingRows = twoRows();
+  const { logs, updates, run } = batch({ preview: true, existingRows, process: () => updateOutcome(existingRows[1]) });
+  assert.equal(run().updated, 1);
+  assert.equal(updates.length, 0);
+  assert.equal(logs[0].entry.outcome, 'updated');
+  assert.equal(logs[0].preview, true);
+  assert.equal(existingRows[1].status, 'Rejected');
+});
+
+test('runBatch keeps the status it knows when an update only adds a note', () => {
+  const existingRows = twoRows('Offer');
+  const { updates, run } = batch({ existingRows, process: () => updateOutcome(existingRows[1], { status: null }) });
+  run();
+  assert.equal(updates[0].status, null);
+  assert.equal(existingRows[1].status, 'Offer');
+});
+
+test('runBatch leaves an email for the next run when its row has moved, and carries on', () => {
+  const existingRows = twoRows();
+  const { logs, run } = batch({
+    emails: [emailWith('m1'), emailWith('m2')],
+    existingRows,
+    process: (e) => (e.id === 'm1' ? updateOutcome(existingRows[1]) : addOutcome()),
+    updateRow: () => {
+      throw fail('retryable', 'row 4 changed during the run');
+    },
+  });
+  assert.deepEqual(run(), { added: 1, updated: 0, skipped: 0, retried: 1, stoppedEarly: false });
+  assert.equal(logs.length, 2);
+  assert.equal(logs[0].entry.outcome, 'retry');
+  assert.equal(logs[0].entry.reason, 'row 4 changed during the run');
+  assert.equal(existingRows[1].status, 'Applied');
+});
+
+test('runBatch handles a confirmation and then a rejection for the same new application', () => {
+  for (const preview of [false, true]) {
+    const kinds = { m1: 'confirmation', m2: 'rejection' };
+    const { deps } = makeDeps({ jev: { classify: (e) => verdict({ kind: kinds[e.id] }) } });
+    const { args, rows, logs, updates, run } = batch({
+      emails: [emailWith('m1'), emailWith('m2')],
+      preview,
+      process: (e, existingRows) => processEmail(e, { ...deps, existingRows }),
+    });
+    assert.deepEqual(run(), { added: 1, updated: 1, skipped: 0, retried: 0, stoppedEarly: false });
+    assert.equal(rows.length, preview ? 0 : 1);
+    assert.deepEqual(updates, preview ? [] : [{ row: 15, status: 'Rejected', note: '', link: emailWith('m2').link }]);
+    assert.equal(logs[1].entry.reason, 'row 15: Applied -> Rejected');
+    assert.deepEqual(args.existingRows, [{ row: 15, company: 'Acme', title: 'Data Engineer', status: 'Rejected' }]);
+  }
+});
+
+test('runBatch remembers a row added without company or title as blank text, as the sheet would give it', () => {
+  const { deps } = makeDeps({ deepseek: { extractJob: () => ({ company: null, title: null }) } });
+  const { args, run } = batch({ process: (e, existingRows) => processEmail(e, { ...deps, existingRows }) });
+  run();
+  assert.deepEqual(args.existingRows, [{ row: 15, company: '', title: '', status: 'Applied' }]);
 });
