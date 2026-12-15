@@ -34,6 +34,8 @@ Statuses only move forward. `Interviewed` is treated like `Pending Interview`: a
 ![DeepSeek](https://img.shields.io/badge/DeepSeek-4D6BFE?style=for-the-badge&logo=deepseek&logoColor=white)
 ![TypeSafe Jev](https://img.shields.io/badge/TypeSafe%20Jev-111827?style=for-the-badge&logo=data%3Aimage%2Fpng%3Bbase64%2CiVBORw0KGgoAAAANSUhEUgAAAEAAAABACAMAAACdt4HsAAAAP1BMVEXjULkAAAAVFhXyVcRlLVWHNnDvUbLmUbv%2FAP%2FmUbuxQpHpOq%2F%2FbvlFJDt%2FAH%2BfPYMAAAAAAAAAAAAAAAAAAADqjnzDAAAAEHRSTlP9AP%2F%2B%2F%2F8WnAFk%2FwQC%2FwL%2FyIkoWgAAAsBJREFUeNqtl4uarCAIgCkKzWp6%2F7c9ZOEVrZ057n77TTv5g4BcYKiWXfkP0GIM3MuYhSz%2Fc7X121Bt3%2FjFhfciogD8R7Pwu5t9AhD%2FLunmFLLwt1sXwALIQL1bGGDIq9gC8ANLh85iLeo9ifrU3%2B4RrASpAAtP4uUgywC2BnzsYFBVWlFisJ8SYO2q7EeYJgWBZrU2B1hQ988jr1klyCkuAJCiP4sf%2FVKU4FMQJIC13o8wj2HNVWgwYY0AGpZ6%2Fz4ma6%2BUYF%2BQADZWRxfv%2BBCTu5SoDEE%2BrOE0QOksdHL2E3DbojbRdpoB6gOI8RwKwHujdoU%2FBHAEUEM8CABAA%2FAhOJ6Af1IPJOLPB687NgDsCd7%2BySyYiRdHztjQgO34gTWzAE5RvAuO3A8dwFbgiFxTF5zmmhCTozihqBdt4ztMCCWAP4SjhIBWrzYVJoyAaMnMLooZ8yTUAchjfgYCqi5wBGRH0JUgKKIwB4zjcaR3ajyw9AOYJsAF0f4%2BXV6dSiN0AHdCCoGk5Sc0ShKLwe%2BTwh5C2XPmfuLOAeVlOh%2FfAby20w%2BA6xbs7ktAzKbzV4A7ZsSJ3wEctwPue8AVsncQPwHqQPoLoIpEuNMYlyI8knrQAZQ1SeReN2GHkFwBNcACVDcQiRuv%2FYcYtrYBgdLVSArITCGuzQBnQlH7Eq%2BEf1X0mWKhLisDqY69s6hYJFbrHMBJ1W5qZ3UDgk9CmZmzMrbaorBkgFuqZMI7RrAoLJ%2BqOQiAOU2DWdFMS9ugm7FMxFpxuIorN4gETYDriD%2FLu9UajAjoiY8NBhcnxRFJZ9UQj2cYtposSAwYLhW2mqxem8eJdXpu8140mtBvNH9vdX9utn9v95sDhzqDaAPHNfLgm5EH9JHnGrrM89AFraHrP4x9vw%2BePqwfRl96M3yDPnyvb4ZvGf9tOf5DY%2Fz%2FBzhaF%2F6Nr7JoAAAAAElFTkSuQmCC)
 ![Google Apps Script](https://img.shields.io/badge/Google%20Apps%20Script-4285F4?style=for-the-badge&logo=googleappsscript&logoColor=white)
+![Langfuse](https://img.shields.io/badge/Langfuse-0A0A0A?style=for-the-badge&logoColor=white)
+![OpenTelemetry](https://img.shields.io/badge/OpenTelemetry-425CC7?style=for-the-badge&logo=opentelemetry&logoColor=white)
 ![JavaScript](https://img.shields.io/badge/JavaScript-F7DF1E?style=for-the-badge&logo=javascript&logoColor=black)
 
 ## Set up
@@ -51,6 +53,10 @@ You need a DeepSeek API key (with a little balance), a TypeSafe API key (console
    | `TAB_NAME` | Name of your applications tab (created if it doesn't exist) |
    | `START_DATE` | `YYYY-MM-DD`, earlier emails are ignored |
    | `PREVIEW` | `true` to test, `false` for real |
+   | `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` | Optional, turns on tracing (see Observability). From your Langfuse project's **Settings > API Keys** |
+   | `LANGFUSE_BASE_URL` | Optional, default `https://cloud.langfuse.com` (EU). Use `https://us.cloud.langfuse.com` for a US project |
+   | `LANGFUSE_PROJECT_ID` | Optional. Your Langfuse project ID; without it the script looks it up from the keys once per run |
+   | `LANGFUSE_CONTENT` | Optional. `false` sends only timings, tokens and outcomes, no email text |
 
 5. In `main.gs`, run `setup` once and approve the permissions (read your email, this one spreadsheet, external services). Google's "unverified app" warning is normal for your own script. It creates the tab if there isn't one, adds any of these columns that are missing without touching the ones you have (`Date Applied`, `URL`, `Position`, `Company`, `Job Description`, `Status`, `Needs Check`, `Email Link`, `Latest Email`), and adds a hidden `_log` tab.
 6. Run `run` with `PREVIEW` on. It records its decisions in `_log` (unhide it under **View > Hidden sheets**) and leaves your tab alone. When they look right, set `PREVIEW` to `false`, run once more, then add a daily trigger: **Triggers > Add Trigger > `run` > Time-driven > Day timer**.
@@ -58,6 +64,30 @@ You need a DeepSeek API key (with a little balance), a TypeSafe API key (console
 **Already using it from before status updates?** Run `clasp push`, then `setup` once to add the `Latest Email` column. The next run checks emails that were skipped as "not a confirmation" once more, in case they were rejections or interviews.
 
 **If your Status column has a dropdown** that rejects other values, it must allow `Applied`, `Pending Interview`, `Rejected` and `Offer`, spelled exactly like that. Otherwise the run stops with an error.
+
+## Observability
+
+Every email the run handles becomes one trace in [Langfuse](https://langfuse.com) (the free Hobby plan is plenty: one email is about 5 to 12 units of the 50,000 a month). It shows each model call with its prompt, reply, tokens and time, so you can see why an email was added, flagged or skipped.
+
+```
+process-email                 the email in, the outcome out (added, updated, skipped, retry, error)
+├─ classify-email             Jev: is it about an application, and which kind
+├─ extract-job / match-row    DeepSeek: company, title and the matching row
+└─ find-posting
+   ├─ search-postings         web search for the posting
+   ├─ pick-posting            Jev: which result is the posting
+   ├─ fetch-posting-page      read the page
+   └─ pick-description-lines  DeepSeek: where the description is
+```
+
+- Preview runs go to the `preview` environment, real runs to `production`, so tests stay apart.
+- One day's run is one session (**Sessions** view). Traces can be filtered by `email_kind`, `outcome` and `email_id` (the Message ID in `_log`).
+- Langfuse's SDKs need Node, which Apps Script does not have, so `src/trace.js` builds the OpenTelemetry spans itself and sends them with `UrlFetchApp` to Langfuse's OTLP endpoint after each email.
+- If Langfuse is down or the keys are wrong, the run carries on: it writes one warning to the execution log and stops tracing for the rest of that run.
+
+<!-- Trace screenshot goes here -->
+
+To set it up, create a free project at cloud.langfuse.com, add the `LANGFUSE_*` properties above and run `clasp push`. Without the keys nothing is traced.
 
 ## Needs Check
 
@@ -84,8 +114,11 @@ You need a DeepSeek API key (with a little balance), a TypeSafe API key (console
 - An email that hits an API error is tried again on the next run, up to five times in total. After that it is logged as `failed` and the run ends with an error, so Google emails you once. To try it again, delete that email's rows from `_log`.
 - Gmail reads `START_DATE` as Pacific midnight, so set it a day early. Emails already in the sheet are skipped.
 - Only the first 4,000 characters of an email are sent to DeepSeek and TypeSafe. For interviews, rejections and offers, DeepSeek also gets the Company and Position of your rows. The script can read mail, not send or delete it.
+- With Langfuse on, the same email text and prompts are also stored in your Langfuse project, for 30 days on the free plan. Set `LANGFUSE_CONTENT` to `false` to keep only timings, tokens and outcomes. API keys are never included.
 - Descriptions are cut to 5,000 characters.
 
 ## Development
 
 `npm test` runs everything in Node with fakes. Only `src/main.js` touches Google. The design and build plan are in `docs/superpowers/`.
+
+To look at traces from the command line, put `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` and `LANGFUSE_BASE_URL` in a `.env` file (git-ignored), load it, and run for example `npx @langfuse/cli api observations list --environment preview --limit 50 --json`.

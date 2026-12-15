@@ -604,3 +604,21 @@ test('runBatch still retries before the fifth try, and never gives up in preview
   assert.equal(preview.run().failed, 0);
   assert.equal(preview.logs[0].entry.outcome, 'retry');
 });
+
+// Tracing (Langfuse): finding the posting is one span around the search, pick and fetch calls.
+const { recordingTracer } = require('./helpers.js');
+
+test('findPosting runs inside a find-posting span with the job in, and the URL and its own flags out', () => {
+  const { deps } = makeDeps({
+    existingRows: [{ row: 4, company: 'Acme', title: 'Software Engineer' }],
+    jev: { pickPosting: () => ({ index: 0, confidence: 0.2, exists: 0.9 }) },
+  });
+  const { tracer, events } = recordingTracer();
+  deps.tracer = tracer;
+  processEmail(email, deps);
+  const span = events.find((e) => e.name === 'find-posting');
+  assert.equal(span.type, 'span');
+  assert.deepEqual(span.input, { company: 'Acme', title: 'Data Engineer' });
+  // "possible duplicate of row 4" was flagged before the search, so it is not this span's.
+  assert.deepEqual(span.described.output, { url: '', flags: ['no confident matching posting'] });
+});

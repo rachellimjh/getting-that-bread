@@ -240,3 +240,90 @@ test('fetchPage still fails the run for a bad key or no balance, and retries a r
     assert.throws(() => makeDeepSeek(http, 'k').fetchPage('https://jobs.example/x'), (e) => e.kind === kind, String(status));
   }
 });
+
+// Tracing (Langfuse): each model call, search and page fetch is one observation.
+const { recordingTracer } = require('./helpers.js');
+const { deepseekUsage } = require('../src/deepseek.js');
+
+const chatReplyWithUsage = (content, usage) => jsonResponse({ choices: [{ message: { content } }], usage });
+
+test('extractJob records one extract-job generation with model, messages, output and usage', () => {
+  const usage = { prompt_tokens: 100, prompt_cache_hit_tokens: 60, prompt_cache_miss_tokens: 40, completion_tokens: 5 };
+  const { http } = fakeHttp([chatReplyWithUsage('{"company":"Acme","title":"Data Engineer"}', usage)]);
+  const { tracer, events } = recordingTracer();
+  makeDeepSeek(http, 'ds-key', tracer).extractJob(email);
+  assert.equal(events.length, 1);
+  const [event] = events;
+  assert.equal(event.name, 'extract-job');
+  assert.equal(event.type, 'generation');
+  assert.deepEqual(event.input.map((m) => m.role), ['system', 'user']);
+  assert.ok(event.input[1].content.includes('Thanks for applying to Acme'));
+  assert.equal(event.described.model, 'deepseek-flash');
+  assert.equal(event.described.modelParameters.max_tokens, 300);
+  assert.deepEqual(event.described.output, { company: 'Acme', title: 'Data Engineer' });
+  assert.deepEqual(event.described.usage, { input: 40, input_cached_tokens: 60, output: 5 });
+});
+
+test('a blank reply then a good one records two extract-job generations', () => {
+  const { http } = fakeHttp([chatReply(''), chatReply('{"company":"Acme","title":null}')]);
+  const { tracer, events } = recordingTracer();
+  makeDeepSeek(http, 'k', tracer).extractJob(email);
+  assert.deepEqual(events.map((e) => e.name), ['extract-job', 'extract-job']);
+  assert.equal(events[0].described.output, null);
+  assert.deepEqual(events[1].described.output, { company: 'Acme', title: null });
+});
+
+test('a reply that is not JSON is recorded as the raw text', () => {
+  const { http } = fakeHttp([chatReply('sorry, no')]);
+  const { tracer, events } = recordingTracer();
+  makeDeepSeek(http, 'k', tracer).extractJob(email);
+  assert.equal(events[0].described.output, 'sorry, no');
+});
+
+test('a failed model call is recorded as an error and still thrown', () => {
+  const { http } = fakeHttp([{ status: 402, text: '' }]);
+  const { tracer, events } = recordingTracer();
+  assert.throws(() => makeDeepSeek(http, 'k', tracer).extractJob(email), /402/);
+  assert.match(events[0].described.error, /402/);
+});
+
+test('matchRow and pickDescriptionLines are named match-row and pick-description-lines', () => {
+  const { http } = fakeHttp([chatReply('{"company":"Acme","title":null,"sameCompany":[],"sameRole":null}'), chatReply('{"start":1,"end":1}')]);
+  const { tracer, events } = recordingTracer();
+  const deepseek = makeDeepSeek(http, 'k', tracer);
+  deepseek.matchRow(email, [{ row: 2, company: 'Acme', title: 'X', status: 'Applied' }]);
+  deepseek.pickDescriptionLines(['About the role']);
+  assert.deepEqual(events.map((e) => [e.name, e.type]), [['match-row', 'generation'], ['pick-description-lines', 'generation']]);
+});
+
+test('search records a search-postings retriever with the query and the titles and URLs found', () => {
+  const { http } = fakeHttp([jsonResponse({ results: [{ title: 'Data Engineer', url: 'https://jobs.example/1', summary: 'long text' }] })]);
+  const { tracer, events } = recordingTracer();
+  makeDeepSeek(http, 'k', tracer).search('Acme Data Engineer');
+  assert.equal(events[0].name, 'search-postings');
+  assert.equal(events[0].type, 'retriever');
+  assert.deepEqual(events[0].input, { query: 'Acme Data Engineer' });
+  assert.deepEqual(events[0].described.output, [{ title: 'Data Engineer', url: 'https://jobs.example/1' }]);
+});
+
+test('fetchPage records fetch-posting-page with the URL and a line count, not the page text', () => {
+  const { http } = fakeHttp([jsonResponse({ content: 'a\nb\nc' }), { status: 404, text: '' }]);
+  const { tracer, events } = recordingTracer();
+  const deepseek = makeDeepSeek(http, 'k', tracer);
+  deepseek.fetchPage('https://jobs.example/1');
+  deepseek.fetchPage('https://jobs.example/gone');
+  assert.equal(events[0].name, 'fetch-posting-page');
+  assert.equal(events[0].type, 'retriever');
+  assert.deepEqual(events[0].input, { url: 'https://jobs.example/1' });
+  assert.deepEqual(events[0].described.output, { readable: true, lines: 3 });
+  assert.deepEqual(events[1].described.output, { readable: false });
+});
+
+test('deepseekUsage puts cache hits and misses in separate buckets', () => {
+  assert.deepEqual(
+    deepseekUsage({ prompt_tokens: 100, prompt_cache_hit_tokens: 60, prompt_cache_miss_tokens: 40, completion_tokens: 5 }),
+    { input: 40, input_cached_tokens: 60, output: 5 },
+  );
+  assert.deepEqual(deepseekUsage({ prompt_tokens: 100, completion_tokens: 5 }), { input: 100, output: 5 });
+  assert.equal(deepseekUsage(undefined), undefined);
+});

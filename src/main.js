@@ -122,18 +122,36 @@ function makeHttp() {
     const contentType = headers['Content-Type'];
     delete headers['Content-Type'];
     try {
-      const response = UrlFetchApp.fetch(url, {
-        method: opts.method,
-        headers,
-        contentType,
-        payload: opts.body,
-        muteHttpExceptions: true,
-      });
+      // A GET has no body: contentType and payload are left out rather than passed as undefined.
+      const options = { method: opts.method, headers, muteHttpExceptions: true };
+      if (contentType !== undefined) options.contentType = contentType;
+      if (opts.body !== undefined) options.payload = opts.body;
+      const response = UrlFetchApp.fetch(url, options);
       return { status: response.getResponseCode(), text: response.getContentText() };
     } catch (error) {
       return { status: 0, text: '' };
     }
   };
+}
+
+// The Langfuse tracer for this run, or a no-op one when the Langfuse keys are not set. Finding the
+// project ID is one request; if it fails (wrong keys or region), this run is not traced.
+function makeRunTracer(settings, http) {
+  const langfuse = settings.langfuse;
+  if (!langfuse) return noopTracer();
+  const projectId = langfuse.projectId || lookupProjectId(http, langfuse, (text) => Utilities.base64Encode(text));
+  if (!projectId) {
+    console.warn('Langfuse is set up, but its project could not be found. Check the keys and LANGFUSE_BASE_URL. This run is not traced.');
+    return noopTracer();
+  }
+  return makeTracer({
+    http,
+    settings: Object.assign({}, langfuse, { projectId }),
+    environment: settings.preview ? 'preview' : 'production',
+    sessionId: `run-${new Date().toISOString()}`,
+    now: () => Date.now(),
+    newId: () => Utilities.getUuid().replace(/-/g, ''),
+  });
 }
 
 // Run once by hand. Creates the tab named in TAB_NAME if there is none, adds any required column
@@ -185,9 +203,11 @@ function run() {
   const logRows = readLogRows(log);
   const processed = processedIds(logRows, readEmailLinks(sheet, map));
   const http = makeHttp();
+  const tracer = makeRunTracer(settings, http);
   const services = {
-    jev: makeJev(http, settings.typesafeKey),
-    deepseek: makeDeepSeek(http, settings.deepseekKey),
+    jev: makeJev(http, settings.typesafeKey, tracer),
+    deepseek: makeDeepSeek(http, settings.deepseekKey, tracer),
+    tracer,
   };
 
   const summary = runBatch({
@@ -196,7 +216,11 @@ function run() {
     tries: failedTries(logRows),
     existingRows: readExistingRows(sheet, map),
     nextRow: sheet.getLastRow() + 1,
-    process: (email, existingRows) => processEmail(email, Object.assign({ existingRows }, services)),
+    // Each email is one Langfuse trace, sent as soon as the email is done.
+    process: (email, existingRows) =>
+      traceEmail(tracer, email, () => processEmail(email, Object.assign({ existingRows }, services)), (message) =>
+        console.warn(message),
+      ),
     writeRow: (fields) => appendRow(sheet, map, fields),
     updateRow: (target, change) => applyUpdate(sheet, map, target, change),
     writeLog: (entry, preview) => appendLogRow(log, buildLogRow(entry, preview)),

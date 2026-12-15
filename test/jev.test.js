@@ -120,3 +120,34 @@ test('a reply without the expected answers is a retryable error, not a crash', (
   const second = fakeHttp([jevReply({ match: { type: 'choice', choice: 'r0', confidence: 1, probabilities: {} } })]);
   assert.throws(() => makeJev(second.http, 'k').pickPosting(job, results), (e) => e.kind === 'retryable');
 });
+
+// Tracing (Langfuse): each Jev call is one generation.
+const { recordingTracer } = require('./helpers.js');
+
+test('classify records a classify-email generation and sets the email kind on the trace', () => {
+  const { http } = fakeHttp([jevReply(classified(0.95, 'rejection', 0.9))]);
+  const { tracer, events } = recordingTracer();
+  makeJev(http, 'ts-key', tracer).classify(email);
+  const [call, kind] = events;
+  assert.equal(call.name, 'classify-email');
+  assert.equal(call.type, 'generation');
+  assert.equal(call.input.state.subject, email.subject);
+  assert.ok(call.input.questions.about && call.input.questions.kind);
+  assert.equal(call.described.model, 'jev-1.14.0');
+  assert.equal(call.described.output.kind.choice, 'rejection');
+  assert.deepEqual(call.described.usage, { input: 100, output: 5 });
+  assert.deepEqual(kind, { metadata: { email_kind: 'rejection' } });
+});
+
+test('pickPosting records a pick-posting generation, and nothing when there are no results', () => {
+  const { http } = fakeHttp([jevReply({ match: { type: 'choice', choice: 'r1', confidence: 0.9 }, exists: { type: 'noul', noul: 0.9 } })]);
+  const { tracer, events } = recordingTracer();
+  const jev = makeJev(http, 'k', tracer);
+  jev.pickPosting(job, []);
+  assert.equal(events.length, 0);
+  jev.pickPosting(job, results);
+  assert.equal(events[0].name, 'pick-posting');
+  assert.equal(events[0].type, 'generation');
+  assert.deepEqual(events[0].input.state.job, job);
+  assert.equal(events[0].described.output.match.choice, 'r1');
+});

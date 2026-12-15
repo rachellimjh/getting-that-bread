@@ -2,9 +2,12 @@
 if (typeof require !== 'undefined') {
   var { numberLines, capText } = require('./text.js');
   var { postJson } = require('./http.js');
+  var { noopTracer } = require('./trace.js');
 }
 
 var DEEPSEEK_BASE = 'https://api.deepseek.com';
+var DEEPSEEK_CHAT_MODEL = 'deepseek-flash';
+var DEEPSEEK_CHAT_PARAMETERS = { response_format: { type: 'json_object' }, thinking: { type: 'disabled' }, max_tokens: 300 };
 var MAX_PAGE_LINES = 600;
 var MAX_QUERY_LENGTH = 128;
 
@@ -35,21 +38,52 @@ function emailAsText(email) {
   return `From: ${email.from}\nSubject: ${email.subject}\n\n${email.body}`;
 }
 
-function makeDeepSeek(http, key) {
+// DeepSeek's usage in Langfuse's buckets, which must not overlap: cached prompt tokens are not also input.
+function deepseekUsage(usage) {
+  if (!usage) return undefined;
+  const { prompt_cache_hit_tokens: hit, prompt_cache_miss_tokens: miss } = usage;
+  if (typeof hit === 'number' && typeof miss === 'number') {
+    return { input: miss, input_cached_tokens: hit, output: usage.completion_tokens };
+  }
+  return { input: usage.prompt_tokens, output: usage.completion_tokens };
+}
+
+// The reply's content for the trace: parsed JSON, the raw text if it is not JSON, or null if blank.
+function chatReplyOutput(reply) {
+  const content = reply.choices?.[0]?.message?.content;
+  if (typeof content !== 'string' || !content.trim()) return null;
+  try {
+    return JSON.parse(content);
+  } catch (e) {
+    return content;
+  }
+}
+
+// `tracer` (see trace.js) records each call for Langfuse; without one nothing is recorded.
+function makeDeepSeek(http, key, tracer) {
+  tracer = tracer || noopTracer();
+
   // Ask the chat model for a JSON object. Returns it, or null if the model gave nothing usable.
-  // Blank content happens in JSON mode, so it is retried once.
-  function chatJson(system, user) {
+  // Blank content happens in JSON mode, so it is retried once. `name` names the call in the trace;
+  // each attempt is its own generation.
+  function chatJson(name, system, user) {
+    const messages = [
+      { role: 'system', content: system },
+      { role: 'user', content: user },
+    ];
     for (let attempt = 0; attempt < 2; attempt++) {
-      const reply = postJson(http, `${DEEPSEEK_BASE}/chat/completions`, key, {
-        model: 'deepseek-flash',
-        messages: [
-          { role: 'system', content: system },
-          { role: 'user', content: user },
-        ],
-        response_format: { type: 'json_object' },
-        thinking: { type: 'disabled' },
-        max_tokens: 300,
-      });
+      const reply = tracer.observe(
+        name,
+        'generation',
+        messages,
+        () => postJson(http, `${DEEPSEEK_BASE}/chat/completions`, key, { model: DEEPSEEK_CHAT_MODEL, messages, ...DEEPSEEK_CHAT_PARAMETERS }),
+        (answer) => ({
+          model: DEEPSEEK_CHAT_MODEL,
+          modelParameters: DEEPSEEK_CHAT_PARAMETERS,
+          usage: deepseekUsage(answer.usage),
+          output: chatReplyOutput(answer),
+        }),
+      );
       const content = reply.choices?.[0]?.message?.content;
       if (typeof content !== 'string' || !content.trim()) continue;
       try {
@@ -64,7 +98,7 @@ function makeDeepSeek(http, key) {
 
   // { company, title }, each null when the email does not clearly say.
   function extractJob(email) {
-    const parsed = chatJson(EXTRACT_PROMPT, emailAsText(email)) || {};
+    const parsed = chatJson('extract-job', EXTRACT_PROMPT, emailAsText(email)) || {};
     return { company: textOrNull(parsed.company), title: textOrNull(parsed.title) };
   }
 
@@ -74,7 +108,7 @@ function makeDeepSeek(http, key) {
   function matchRow(email, rows) {
     const sent = rows.filter((row) => row.company.trim());
     const list = sent.map(({ row, company, title }) => JSON.stringify({ row, company, title })).join('\n');
-    const parsed = chatJson(MATCH_PROMPT, `Rows:\n${list || '(none)'}\n\nEmail:\n${emailAsText(email)}`) || {};
+    const parsed = chatJson('match-row', MATCH_PROMPT, `Rows:\n${list || '(none)'}\n\nEmail:\n${emailAsText(email)}`) || {};
     const title = textOrNull(parsed.title);
     const sameCompany = (Array.isArray(parsed.sameCompany) ? parsed.sameCompany : []).filter((number) =>
       sent.some((row) => row.row === number),
@@ -87,7 +121,7 @@ function makeDeepSeek(http, key) {
   function pickDescriptionLines(lines) {
     if (!lines.length) return null;
     const sent = lines.slice(0, MAX_PAGE_LINES);
-    const parsed = chatJson(LINES_PROMPT, numberLines(sent));
+    const parsed = chatJson('pick-description-lines', LINES_PROMPT, numberLines(sent));
     if (!parsed) return null;
     const { start, end } = parsed;
     if (!Number.isInteger(start) || !Number.isInteger(end)) return null;
@@ -97,13 +131,19 @@ function makeDeepSeek(http, key) {
 
   // Up to 10 search results as { title, url, summary }. The API allows queries of 128 characters.
   function search(query) {
-    const reply = postJson(http, `${DEEPSEEK_BASE}/v1/tools/search`, key, {
-      query: capText(query, MAX_QUERY_LENGTH),
-      count: 10,
-    });
-    return (reply.results || [])
-      .filter((hit) => hit.url)
-      .map((hit) => ({ title: hit.title || '', url: hit.url, summary: hit.summary || hit.snippet || '' }));
+    const sent = capText(query, MAX_QUERY_LENGTH);
+    return tracer.observe(
+      'search-postings',
+      'retriever',
+      { query: sent },
+      () => {
+        const reply = postJson(http, `${DEEPSEEK_BASE}/v1/tools/search`, key, { query: sent, count: 10 });
+        return (reply.results || [])
+          .filter((hit) => hit.url)
+          .map((hit) => ({ title: hit.title || '', url: hit.url, summary: hit.summary || hit.snippet || '' }));
+      },
+      (hits) => ({ output: hits.map(({ title, url }) => ({ title, url })) }),
+    );
   }
 
   // The page as Markdown text, or null if it cannot be read: blocked, missing, a bad or oversized URL,
@@ -111,13 +151,22 @@ function makeDeepSeek(http, key) {
   // worth adding without it. A bad key (401), no balance (402) or a rate limit (429) still raise an error.
   function fetchPage(url) {
     const unreadable = [0, 400, 403, 404, 408, 410, 413, 422, 451, 500, 502, 503, 504];
-    const reply = postJson(http, `${DEEPSEEK_BASE}/v1/tools/fetch`, key, { url }, unreadable);
-    return reply && reply.content ? reply.content : null;
+    // The page text is not traced here: it is the input of pick-description-lines.
+    return tracer.observe(
+      'fetch-posting-page',
+      'retriever',
+      { url },
+      () => {
+        const reply = postJson(http, `${DEEPSEEK_BASE}/v1/tools/fetch`, key, { url }, unreadable);
+        return reply && reply.content ? reply.content : null;
+      },
+      (page) => ({ output: page ? { readable: true, lines: page.split('\n').length } : { readable: false } }),
+    );
   }
 
   return { extractJob, matchRow, pickDescriptionLines, search, fetchPage };
 }
 
 if (typeof module !== 'undefined') {
-  module.exports = { makeDeepSeek };
+  module.exports = { makeDeepSeek, deepseekUsage };
 }

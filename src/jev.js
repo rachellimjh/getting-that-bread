@@ -2,6 +2,7 @@
 // Jev answers with probabilities; the thresholds that act on them live in settings.js.
 if (typeof require !== 'undefined') {
   var { postJson, fail } = require('./http.js');
+  var { noopTracer } = require('./trace.js');
 }
 
 var JEV_URL = 'https://api.typesafe.ai/v1/systemone';
@@ -38,10 +39,24 @@ var EXISTS_QUESTION = {
     'not a list of jobs, a company page or a different role?',
 };
 
-function makeJev(http, key) {
+// `tracer` (see trace.js) records each call for Langfuse; without one nothing is recorded.
+function makeJev(http, key, tracer) {
+  tracer = tracer || noopTracer();
+
   // Ask Jev some questions about one piece of state. Returns the answers by question name.
-  function ask(state, questions) {
-    const reply = postJson(http, JEV_URL, key, { model: JEV_MODEL, state, questions });
+  // `name` names the call in the trace.
+  function ask(name, state, questions) {
+    const reply = tracer.observe(
+      name,
+      'generation',
+      { state, questions },
+      () => postJson(http, JEV_URL, key, { model: JEV_MODEL, state, questions }),
+      (answer) => ({
+        model: JEV_MODEL,
+        output: answer.answers,
+        usage: answer.usage ? { input: answer.usage.input_tokens, output: answer.usage.output_tokens } : undefined,
+      }),
+    );
     return reply.answers || {};
   }
 
@@ -53,7 +68,7 @@ function makeJev(http, key) {
   // What an email is, in one call: the probability (0 to 1) that it is about a job application, which
   // kind it is (a key of KIND_QUESTION.criteria), and how sure Jev is of the kind.
   function classify(email) {
-    const answers = ask({ from: email.from, subject: email.subject, body: email.body }, {
+    const answers = ask('classify-email', { from: email.from, subject: email.subject, body: email.body }, {
       about: ABOUT_QUESTION,
       kind: KIND_QUESTION,
     });
@@ -61,6 +76,7 @@ function makeJev(http, key) {
     if (!kind || !Object.keys(KIND_QUESTION.criteria).includes(kind.choice) || typeof kind.confidence !== 'number') {
       throw fail('retryable', 'Jev reply was missing an answer');
     }
+    tracer.setTraceMetadata({ email_kind: kind.choice });
     return { about: noulOf(answers.about), kind: kind.choice, confidence: kind.confidence };
   }
 
@@ -80,7 +96,7 @@ function makeJev(http, key) {
     criteria.none =
       'None of the results is the posting for this job: each is a different company, a different role, ' +
       'a list of jobs or an unrelated page.';
-    const answers = ask(state, {
+    const answers = ask('pick-posting', state, {
       match: {
         type: 'choice',
         instructions: 'Which search result is the posting for the job in `job`?',

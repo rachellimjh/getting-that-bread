@@ -15,4 +15,30 @@ function jsonResponse(body, status = 200) {
   return { status, text: JSON.stringify(body) };
 }
 
-module.exports = { fakeHttp, jsonResponse };
+// A tracer for tests that records what would be traced, in the order the observations start, and runs
+// each traced call. `described` is what describe() returned, or { error } if the call threw.
+function recordingTracer() {
+  const events = [];
+  const tracer = {
+    enabled: true,
+    observe(name, type, input, fn, describe) {
+      const event = { name, type, input, described: {} };
+      events.push(event);
+      try {
+        const result = fn();
+        event.described = describe ? describe(result) : {};
+        return result;
+      } catch (error) {
+        event.described = { error: error.message };
+        throw error;
+      }
+    },
+    setTraceMetadata(metadata) {
+      events.push({ metadata });
+    },
+    flush: () => true,
+  };
+  return { tracer, events };
+}
+
+module.exports = { fakeHttp, jsonResponse, recordingTracer };

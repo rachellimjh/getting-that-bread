@@ -5,6 +5,7 @@ if (typeof require !== 'undefined') {
   var { findDuplicate, findCompanyRow } = require('./sheet.js');
   var { selectLines, normalizeName } = require('./text.js');
   var { statusForKind, isFinalStatus, canReplaceStatus, isOwnWording, chooseRow } = require('./status.js');
+  var { noopTracer } = require('./trace.js');
 }
 
 // Give up on an email after this many failed tries, so that one bad email is not checked every day.
@@ -138,7 +139,20 @@ function processUpdate(email, verdict, deps) {
 }
 
 // The job's posting on the web as { url, description }, each '' if not found. Adds the reason to `flags`.
+// Traced as one find-posting span (deps.tracer, if any) around the search, pick and fetch calls.
 function findPosting(job, deps, flags) {
+  const tracer = deps.tracer || noopTracer();
+  const before = flags.length;
+  return tracer.observe(
+    'find-posting',
+    'span',
+    { company: job.company, title: job.title },
+    () => searchPosting(job, deps, flags),
+    (posting) => ({ output: { url: posting.url, flags: flags.slice(before) } }),
+  );
+}
+
+function searchPosting(job, deps, flags) {
   const limits = thresholds();
   const results = deps.deepseek.search(`${job.company} ${job.title}`);
   const pick = deps.jev.pickPosting(job, results);

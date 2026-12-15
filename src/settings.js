@@ -24,6 +24,22 @@ function readSettings(props) {
     tabName: requiredSetting(props, 'TAB_NAME'),
     startDate: parseStartDate(requiredSetting(props, 'START_DATE')),
     preview: (props.PREVIEW || '').trim() === 'true',
+    langfuse: langfuseSettings(props),
+  };
+}
+
+// Langfuse tracing is optional: on only when both keys are set. The names are Langfuse's standard ones.
+function langfuseSettings(props) {
+  const read = (key) => (props[key] || '').trim();
+  const publicKey = read('LANGFUSE_PUBLIC_KEY');
+  const secretKey = read('LANGFUSE_SECRET_KEY');
+  if (!publicKey || !secretKey) return null;
+  return {
+    publicKey,
+    secretKey,
+    baseUrl: (read('LANGFUSE_BASE_URL') || 'https://cloud.langfuse.com').replace(/\/+$/, ''),
+    projectId: read('LANGFUSE_PROJECT_ID') || null,
+    content: read('LANGFUSE_CONTENT').toLowerCase() !== 'false',
   };
 }
 

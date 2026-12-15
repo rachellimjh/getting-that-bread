@@ -56,3 +56,32 @@ test('thresholds returns the values from the design', () => {
     matchExists: 0.7,
   });
 });
+
+test('readSettings leaves langfuse null unless both Langfuse keys are set', () => {
+  assert.equal(readSettings(props()).langfuse, null);
+  assert.equal(readSettings({ ...props(), LANGFUSE_PUBLIC_KEY: 'pk' }).langfuse, null);
+  assert.equal(readSettings({ ...props(), LANGFUSE_SECRET_KEY: 'sk' }).langfuse, null);
+  assert.equal(readSettings({ ...props(), LANGFUSE_PUBLIC_KEY: 'pk', LANGFUSE_SECRET_KEY: '  ' }).langfuse, null);
+});
+
+test('readSettings reads the Langfuse keys, base URL and options', () => {
+  const keys = { ...props(), LANGFUSE_PUBLIC_KEY: ' pk ', LANGFUSE_SECRET_KEY: 'sk' };
+  assert.deepEqual(readSettings(keys).langfuse, {
+    publicKey: 'pk',
+    secretKey: 'sk',
+    baseUrl: 'https://cloud.langfuse.com',
+    projectId: null,
+    content: true,
+  });
+  assert.equal(readSettings({ ...keys, LANGFUSE_BASE_URL: 'https://us.cloud.langfuse.com/' }).langfuse.baseUrl, 'https://us.cloud.langfuse.com');
+  assert.equal(readSettings({ ...keys, LANGFUSE_PROJECT_ID: 'p1' }).langfuse.projectId, 'p1');
+  assert.equal(readSettings({ ...keys, LANGFUSE_CONTENT: 'false' }).langfuse.content, false);
+  assert.equal(readSettings({ ...keys, LANGFUSE_CONTENT: 'true' }).langfuse.content, true);
+});
+
+test('readSettings turns Langfuse content off for false in any letter case', () => {
+  const keys = { ...props(), LANGFUSE_PUBLIC_KEY: 'pk', LANGFUSE_SECRET_KEY: 'sk' };
+  for (const value of ['FALSE', 'False', ' false ']) {
+    assert.equal(readSettings({ ...keys, LANGFUSE_CONTENT: value }).langfuse.content, false, value);
+  }
+});
