@@ -5,7 +5,7 @@
 
 Once a day it reads the job application emails in your Gmail. For each "thanks for applying" email it finds the job posting on the web and adds a row with the job description. When an interview, rejection or offer arrives, it updates the status of that row. It runs inside **Google Apps Script**, attached to your own sheet, so there is nothing to host.
 
-<img width="2560" height="2356" alt="image" src="https://github.com/user-attachments/assets/b6efb530-04f2-42cb-b69e-beb708b0e13f" />
+<img width="3180" height="3236" alt="image" src="https://github.com/user-attachments/assets/d6773da1-d11b-4660-9d82-feb50e5d9a9f" />
 
 ## How it works
 
