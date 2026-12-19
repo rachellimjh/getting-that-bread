@@ -4,6 +4,10 @@ if (typeof require !== 'undefined') {
 }
 
 var EMAIL_BODY_MAX = 4000;
+var MAX_LINKS = 40;
+// Query parameters that carry sign-in secrets or tracking. They never leave the script.
+var SECRET_PARAM = /token|sig|auth|session|otp|key|password/i;
+var TRACKING_PARAM = /^(utm_|trk)|^(trackingid|refid|lipi|eid)$/i;
 
 // Phrases that application emails usually contain. Each email they bring in costs one Jev call, once.
 // Gmail matches a quoted phrase anywhere in the email, so 'your application' already covers
@@ -83,7 +87,7 @@ function findPart(part, mimeType) {
 function htmlToText(html) {
   return html
     .replace(/<(script|style)[\s\S]*?<\/\1>/gi, ' ')
-    .replace(/<[^>]+>/g, ' ')
+    .replace(/<[^<>]+>/g, ' ') // stops at the next <, so an unclosed tag cannot make this slow
     .replace(/&nbsp;/g, ' ')
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
@@ -92,6 +96,80 @@ function htmlToText(html) {
     .replace(/&amp;/g, '&')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+// A link without its secret and tracking parameters, or null if it is not a web address. LinkedIn job
+// links become their plain form. Apps Script has no URL class, so the parts are found by hand.
+function cleanLink(text) {
+  const match = /^(https?:\/\/([^/?#\s]+))([^?#\s]*)(\?[^#\s]*)?(#\S*)?$/i.exec(String(text || '').trim());
+  if (!match) return null;
+  const [, origin, host, path, query, fragment] = match;
+  if (/(^|\.)linkedin\.com$/i.test(host) && /\/jobs\/view\//i.test(path)) {
+    const ids = path.match(/\d{6,}/g);
+    if (ids) return `https://www.linkedin.com/jobs/view/${ids[ids.length - 1]}/`;
+  }
+  const kept = keptParams((query || '').slice(1));
+  // A fragment that reads like a query (#token=abc) is cleaned the same way; a route (#/jobs/1) is kept.
+  let tail = fragment || '';
+  if (/^#[^/]*=/.test(tail)) {
+    const pairs = keptParams(tail.slice(1));
+    tail = pairs.length ? `#${pairs.join('&')}` : '';
+  }
+  return origin + path + (kept.length ? `?${kept.join('&')}` : '') + tail;
+}
+
+// The name=value pairs of a query that are neither secrets nor tracking.
+function keptParams(text) {
+  return text.split('&').filter((pair) => {
+    const name = pair.split('=')[0];
+    return name && !SECRET_PARAM.test(name) && !TRACKING_PARAM.test(name);
+  });
+}
+
+// The links of one email: marker(raw) cleans a link, gives it the next number (a repeated link keeps
+// its first one) and returns its marker, or '' if it is not a web address or the list is full.
+function makeLinkList() {
+  const links = [];
+  function marker(raw) {
+    const clean = cleanLink(raw);
+    if (!clean) return '';
+    let index = links.indexOf(clean);
+    if (index === -1) {
+      if (links.length >= MAX_LINKS) return '';
+      links.push(clean);
+      index = links.length - 1;
+    }
+    return `[link ${index + 1}]`;
+  }
+  return { links, marker };
+}
+
+// Replace each web address written in the text by its marker. Punctuation that ends a sentence stays
+// (trimmed with a loop: a regex here is slow on long runs of dots). A long link that the sender wrapped
+// onto the next line leaves a tail such as "Token=abc&sig=x" there: a line right after a marker that is
+// one word containing "=" is dropped, so no piece of a secret is sent on.
+function markTextLinks(text, list) {
+  const marked = text.replace(/https?:\/\/[^\s<>"'\]]+/gi, (url) => {
+    let end = url.length;
+    while (end > 0 && '.,;:)'.includes(url[end - 1])) end--;
+    return list.marker(url.slice(0, end)) + url.slice(end);
+  });
+  return marked.replace(/(\[link \d+\][.,;:)]*)\r?\n[^\s=]*=\S*(?=\r?\n|$)/g, '$1');
+}
+
+// Put each <a href> link's marker after its text, so buttons such as "View job" keep their link.
+// Entities in the href (&amp;, &#38;, &#x26;) are decoded first, or a secret after them would not be
+// seen as a parameter. No part of a tag runs past the next < or >, and lengths are bounded, so broken
+// HTML with no closing > or </a> stays fast.
+function markHtmlLinks(html, list) {
+  const anchor = /<a\b[^<>]{0,2000}?\bhref\s*=\s*(?:"([^"<>]{0,4000})"|'([^'<>]{0,4000})')[^<>]{0,2000}>([\s\S]{0,2000}?)<\/a>/gi;
+  return html.replace(anchor, (all, dq, sq, inner) => {
+    const href = (dq !== undefined ? dq : sq)
+      .replace(/&#(\d+);/g, (m, code) => String.fromCharCode(Number(code)))
+      .replace(/&#x([0-9a-f]+);/gi, (m, code) => String.fromCharCode(parseInt(code, 16)))
+      .replace(/&amp;/g, '&');
+    return `${inner} ${list.marker(href)} `;
+  });
 }
 
 // Apps Script's Gmail service gives a body's data as an array of signed bytes, already decoded
@@ -109,18 +187,21 @@ function parseMessage(msg, bytesToText) {
   const headers = msg.payload.headers || [];
   const plain = findPart(msg.payload, 'text/plain');
   const html = findPart(msg.payload, 'text/html');
+  const list = makeLinkList();
   let body = '';
   if (plain) {
-    body = bodyText(plain, bytesToText).trim();
+    body = markTextLinks(bodyText(plain, bytesToText), list).trim();
   } else if (html) {
-    body = htmlToText(bodyText(html, bytesToText));
+    body = markTextLinks(htmlToText(markHtmlLinks(bodyText(html, bytesToText), list)), list);
   }
   return {
     id: msg.id,
     date: new Date(Number(msg.internalDate)),
     from: headerValue(headers, 'From'),
     subject: headerValue(headers, 'Subject'),
+    // Links are replaced by [link N] markers before the cut, so long tracking links use none of it.
     body: capText(body, EMAIL_BODY_MAX),
+    links: list.links,
     link: `https://mail.google.com/mail/u/0/#all/${msg.id}`,
   };
 }
@@ -139,5 +220,5 @@ function emailIdFromLink(link) {
 }
 
 if (typeof module !== 'undefined') {
-  module.exports = { parseMessage, buildSearchQuery, SEARCH_TERMS, emailIdFromLink };
+  module.exports = { parseMessage, buildSearchQuery, SEARCH_TERMS, emailIdFromLink, cleanLink };
 }

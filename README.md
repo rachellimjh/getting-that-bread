@@ -13,9 +13,9 @@ Jev (TypeSafe) reads each email once and says what it is. Newsletters, job alert
 
 For a **confirmation**:
 
-1. A DeepSeek model reads the company and job title.
+1. A DeepSeek model reads the company and job title, and which link in the email (if any) opens the posting, such as LinkedIn's "View job". Links to similar jobs don't count.
 2. If that company and title are already in the sheet, the email is skipped.
-3. DeepSeek searches for the posting, Jev picks the right result, and DeepSeek reads the page and picks out the description.
+3. If the email links to the posting, DeepSeek reads that page and picks out the description. Otherwise, or if that page turns out to have no job description (a company site or portal), DeepSeek searches for the posting, Jev picks the right result, and DeepSeek reads it.
 4. A row is added with the status `Applied`.
 
 For an **interview, rejection or offer**:
@@ -72,16 +72,16 @@ Every email the run handles becomes one trace in [Langfuse](https://langfuse.com
 ```
 process-email                 the email in, the outcome out (added, updated, skipped, retry, error)
 ├─ classify-email             Jev: is it about an application, and which kind
-├─ extract-job / match-row    DeepSeek: company, title and the matching row
-└─ find-posting
-   ├─ search-postings         web search for the posting
+├─ extract-job / match-row    DeepSeek: company, title, the posting link in the email, the matching row
+└─ find-posting               source: email (link from the email) or search
+   ├─ search-postings         web search for the posting (skipped when the email's link works)
    ├─ pick-posting            Jev: which result is the posting
    ├─ fetch-posting-page      read the page
    └─ pick-description-lines  DeepSeek: where the description is
 ```
 
 - Preview runs go to the `preview` environment, real runs to `production`, so tests stay apart.
-- One day's run is one session (**Sessions** view). Traces can be filtered by `email_kind`, `outcome` and `email_id` (the Message ID in `_log`).
+- One day's run is one session (**Sessions** view). Traces can be filtered by `email_kind`, `outcome`, `email_id` (the Message ID in `_log`) and `posting_source` (`email` when the link came from the email, `search` when it was searched for).
 - Langfuse's SDKs need Node, which Apps Script does not have, so `src/trace.js` builds the OpenTelemetry spans itself and sends them with `UrlFetchApp` to Langfuse's OTLP endpoint after each email.
 - If Langfuse is down or the keys are wrong, the run carries on: it writes one warning to the execution log and stops tracing for the rest of that run.
 
@@ -94,7 +94,9 @@ To set it up, create a free project at cloud.langfuse.com, add the `LANGFUSE_*` 
 | Text | Meaning |
 |---|---|
 | `unsure this is an application confirmation` | Jev was not sure the email is a confirmation |
-| `company missing`, `title missing` | The email did not say, so no search was done |
+| `company missing`, `title missing` | The email did not say, so no search was done (a link in the email is still read) |
+| `email link was not a job posting` | The email's link had no job description (likely a company site or portal), and the search found the posting instead |
+| `email link page had no job description` | The email's link had no job description (perhaps a sign-in page) and the search found nothing better, so the link was kept. Check it |
 | `company already in the sheet (row N)` | No title, so it could duplicate row N |
 | `possible duplicate of row N` | Same company, different title |
 | `no confident matching posting` | No clear match, so URL and description are empty |
@@ -113,8 +115,9 @@ To set it up, create a free project at cloud.langfuse.com, add the `LANGFUSE_*` 
 - Each email is checked once. Finished emails are remembered in `_log`, so don't clear or delete that tab. Preview runs don't count.
 - An email that hits an API error is tried again on the next run, up to five times in total. After that it is logged as `failed` and the run ends with an error, so Google emails you once. To try it again, delete that email's rows from `_log`.
 - Gmail reads `START_DATE` as Pacific midnight, so set it a day early. Emails already in the sheet are skipped.
-- Only the first 4,000 characters of an email are sent to DeepSeek and TypeSafe. For interviews, rejections and offers, DeepSeek also gets the Company and Position of your rows. The script can read mail, not send or delete it.
+- Only the first 4,000 characters of an email are sent to DeepSeek and TypeSafe, with each link replaced by a short `[link N]` marker. For confirmations, DeepSeek also gets the email's cleaned links (at most 40). For interviews, rejections and offers, DeepSeek also gets the Company and Position of your rows. The script can read mail, not send or delete it.
 - With Langfuse on, the same email text and prompts are also stored in your Langfuse project, for 30 days on the free plan. Set `LANGFUSE_CONTENT` to `false` to keep only timings, tokens and outcomes. API keys are never included.
+- Links in emails are cleaned before anything sees them: sign-in and tracking codes (such as LinkedIn's `otpToken`, `trk` or `utm_`) are removed, and LinkedIn job links are shortened to `linkedin.com/jobs/view/<id>/`. Click-tracking redirect links (such as `click.example.com/?u=…`) are kept as they are, and an email client that wraps a long link onto a second line can leave part of it unread.
 - Descriptions are cut to 5,000 characters.
 
 ## Development

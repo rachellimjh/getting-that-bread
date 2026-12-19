@@ -12,9 +12,13 @@ var MAX_PAGE_LINES = 600;
 var MAX_QUERY_LENGTH = 128;
 
 var EXTRACT_PROMPT =
-  'You read a job application confirmation email. Reply only with json like ' +
-  '{"company": "Acme", "title": "Data Engineer"}. "company" is the employer the person applied to. ' +
-  '"title" is the exact job title they applied for. Use null for anything the email does not clearly state.';
+  'You read a job application confirmation email. Each link in it is shown as [link N], and the links are ' +
+  'listed by number after the email. Reply only with json like ' +
+  '{"company": "Acme", "title": "Data Engineer", "postingLink": 1}. "company" is the employer the person applied to. ' +
+  '"title" is the exact job title they applied for. "postingLink" is the number of the link that opens the job ' +
+  'posting or application page for the job this person applied to. Links to other jobs, similar jobs or ' +
+  'recommendations, the company home page, unsubscribe, privacy or help pages do not count. ' +
+  'Use null for anything the email does not clearly state.';
 
 var MATCH_PROMPT =
   'You read an email about a job application and find the application in a list of rows from a spreadsheet. ' +
@@ -96,10 +100,16 @@ function makeDeepSeek(http, key, tracer) {
     return null;
   }
 
-  // { company, title }, each null when the email does not clearly say.
+  // { company, title, postingUrl }, each null when the email does not clearly say. The model names the
+  // posting link by its number in email.links, so the URL always comes from the email itself; a number
+  // that was not sent is ignored.
   function extractJob(email) {
-    const parsed = chatJson('extract-job', EXTRACT_PROMPT, emailAsText(email)) || {};
-    return { company: textOrNull(parsed.company), title: textOrNull(parsed.title) };
+    const links = email.links || [];
+    const list = links.map((link, i) => `${i + 1}: ${link}`).join('\n');
+    const parsed = chatJson('extract-job', EXTRACT_PROMPT, `${emailAsText(email)}\n\nLinks: ${list ? `\n${list}` : '(none)'}`) || {};
+    const number = parsed.postingLink;
+    const postingUrl = Number.isInteger(number) && number >= 1 && number <= links.length ? links[number - 1] : null;
+    return { company: textOrNull(parsed.company), title: textOrNull(parsed.title), postingUrl };
   }
 
   // Which of `rows` an email is about: { company, title, sameCompany, sameRole }. sameCompany holds the

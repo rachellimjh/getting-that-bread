@@ -31,29 +31,29 @@ test('extractJob asks deepseek-flash for JSON with thinking off, using the email
 
 test('extractJob returns the company and title the model found', () => {
   const { http } = fakeHttp([chatReply('{"company":" Acme ","title":"Data Engineer"}')]);
-  assert.deepEqual(makeDeepSeek(http, 'k').extractJob(email), { company: 'Acme', title: 'Data Engineer' });
+  assert.deepEqual(makeDeepSeek(http, 'k').extractJob(email), { company: 'Acme', title: 'Data Engineer', postingUrl: null });
 });
 
 test('extractJob gives null for anything the model leaves out or cannot say', () => {
   for (const content of ['{"company":"","title":"X"}', '{"company":null,"title":"X"}', '{"company":42,"title":"X"}', '{"title":"X"}']) {
     const { http } = fakeHttp([chatReply(content)]);
-    assert.deepEqual(makeDeepSeek(http, 'k').extractJob(email), { company: null, title: 'X' }, content);
+    assert.deepEqual(makeDeepSeek(http, 'k').extractJob(email), { company: null, title: 'X', postingUrl: null }, content);
   }
 });
 
 test('extractJob does not crash when the model replies with something that is not JSON', () => {
   for (const content of ['Sorry, I cannot do that.', '["a","b"]', '42']) {
     const { http } = fakeHttp([chatReply(content)]);
-    assert.deepEqual(makeDeepSeek(http, 'k').extractJob(email), { company: null, title: null }, content);
+    assert.deepEqual(makeDeepSeek(http, 'k').extractJob(email), { company: null, title: null, postingUrl: null }, content);
   }
 });
 
 test('extractJob retries once when the model returns blank content, then gives up with nulls', () => {
   const retry = fakeHttp([chatReply('   '), chatReply('{"company":"Acme","title":"Data Engineer"}')]);
-  assert.deepEqual(makeDeepSeek(retry.http, 'k').extractJob(email), { company: 'Acme', title: 'Data Engineer' });
+  assert.deepEqual(makeDeepSeek(retry.http, 'k').extractJob(email), { company: 'Acme', title: 'Data Engineer', postingUrl: null });
   assert.equal(retry.calls.length, 2);
   const giveUp = fakeHttp([chatReply(''), chatReply('')]);
-  assert.deepEqual(makeDeepSeek(giveUp.http, 'k').extractJob(email), { company: null, title: null });
+  assert.deepEqual(makeDeepSeek(giveUp.http, 'k').extractJob(email), { company: null, title: null, postingUrl: null });
   assert.equal(giveUp.calls.length, 2);
 });
 
@@ -326,4 +326,39 @@ test('deepseekUsage puts cache hits and misses in separate buckets', () => {
   );
   assert.deepEqual(deepseekUsage({ prompt_tokens: 100, completion_tokens: 5 }), { input: 100, output: 5 });
   assert.equal(deepseekUsage(undefined), undefined);
+});
+
+// The posting link: extract-job names it by number from the email's own list of links.
+const linkedinEmail = {
+  ...email,
+  links: ['https://www.linkedin.com/jobs/view/4494320594/', 'https://www.linkedin.com/jobs/view/4499154873/'],
+};
+
+test('extractJob sends the numbered links and returns the one the model picks', () => {
+  const { http, calls } = fakeHttp([chatReply('{"company":"Xiaomi Technology","title":"DATA SCIENTIST","postingLink":1}')]);
+  const job = makeDeepSeek(http, 'k').extractJob(linkedinEmail);
+  assert.deepEqual(job, { company: 'Xiaomi Technology', title: 'DATA SCIENTIST', postingUrl: 'https://www.linkedin.com/jobs/view/4494320594/' });
+  const [system, user] = JSON.parse(calls[0].opts.body).messages.map((m) => m.content);
+  assert.match(system, /postingLink/);
+  assert.match(system, /similar/);
+  assert.ok(user.includes('1: https://www.linkedin.com/jobs/view/4494320594/'));
+  assert.ok(user.includes('2: https://www.linkedin.com/jobs/view/4499154873/'));
+});
+
+test('extractJob ignores a link number it did not send', () => {
+  for (const pick of ['0', '3', '"1"', '1.5', 'null']) {
+    const { http } = fakeHttp([chatReply(`{"company":"Acme","title":"X","postingLink":${pick}}`)]);
+    assert.equal(makeDeepSeek(http, 'k').extractJob(linkedinEmail).postingUrl, null, pick);
+  }
+});
+
+test('extractJob gives no postingUrl when the email has no links, and says so in the message', () => {
+  const { http, calls } = fakeHttp([chatReply('{"company":"Acme","title":"X","postingLink":1}')]);
+  assert.equal(makeDeepSeek(http, 'k').extractJob({ ...email, links: [] }).postingUrl, null);
+  assert.ok(JSON.parse(calls[0].opts.body).messages[1].content.includes('Links: (none)'));
+});
+
+test('extractJob still works for an email object without links', () => {
+  const { http } = fakeHttp([chatReply('{"company":"Acme","title":"X","postingLink":1}')]);
+  assert.equal(makeDeepSeek(http, 'k').extractJob(email).postingUrl, null);
 });

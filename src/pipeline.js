@@ -78,7 +78,8 @@ function processConfirmation(email, verdict, deps) {
     // Without a title a duplicate cannot be ruled in or out, so still add the row, with a pointer.
     const companyRow = job.company ? findCompanyRow(deps.existingRows, job.company) : null;
     if (companyRow) flags.push(`company already in the sheet (row ${companyRow})`);
-    return addRow(email, job, flags);
+    // A link from the email needs no company or title to be read.
+    return addRow(email, job, flags, job.postingUrl ? findPosting(job, deps, flags) : {});
   }
 
   const duplicate = findDuplicate(deps.existingRows, job.company, job.title);
@@ -138,18 +139,48 @@ function processUpdate(email, verdict, deps) {
   return change(null, [...flags, conflict].join('; '), conflict);
 }
 
-// The job's posting on the web as { url, description }, each '' if not found. Adds the reason to `flags`.
-// Traced as one find-posting span (deps.tracer, if any) around the search, pick and fetch calls.
+// The job's posting as { url, description }, each '' if not found. Adds the reason to `flags`.
+// With a link from the email (job.postingUrl) that page is read and no search is done, unless the page
+// has no job description. Then the link may be a company site or portal, or a sign-in page in front of
+// the right posting: the search runs (if there is a company and title), and the email's link is kept,
+// flagged, unless the search finds a posting. Traced as one find-posting span.
 function findPosting(job, deps, flags) {
   const tracer = deps.tracer || noopTracer();
   const before = flags.length;
+  let source = 'search';
   return tracer.observe(
     'find-posting',
     'span',
     { company: job.company, title: job.title },
-    () => searchPosting(job, deps, flags),
-    (posting) => ({ output: { url: posting.url, flags: flags.slice(before) } }),
+    () => {
+      const posting = postingFor(job, deps, flags, () => (source = 'email'));
+      tracer.setTraceMetadata({ posting_source: source });
+      return posting;
+    },
+    (posting) => ({ output: { url: posting.url, flags: flags.slice(before), source } }),
   );
+}
+
+function postingFor(job, deps, flags, usedEmailLink) {
+  if (job.postingUrl) {
+    const page = readPosting(job.postingUrl, deps, flags);
+    if (!page.noDescription) {
+      usedEmailLink();
+      return { url: page.url, description: page.description };
+    }
+    if (job.company && job.title) {
+      const searchFlags = [];
+      const found = searchPosting(job, deps, searchFlags);
+      if (found.url) {
+        flags.push('email link was not a job posting', ...searchFlags);
+        return found;
+      }
+    }
+    usedEmailLink();
+    flags.push('email link page had no job description');
+    return { url: job.postingUrl, description: '' };
+  }
+  return searchPosting(job, deps, flags);
 }
 
 function searchPosting(job, deps, flags) {
@@ -162,20 +193,23 @@ function searchPosting(job, deps, flags) {
     flags.push('no confident matching posting');
     return { url: '', description: '' };
   }
-  const url = results[pick.index].url;
+  const page = readPosting(results[pick.index].url, deps, flags);
+  if (page.noDescription) flags.push('description not found');
+  return { url: page.url, description: page.description };
+}
 
+// Read one posting page and pick out its description. An unreadable page is flagged here; a page with
+// no description is left to the caller (noDescription), which decides what that means.
+function readPosting(url, deps, flags) {
   const page = deps.deepseek.fetchPage(url);
   if (!page) {
     flags.push('page could not be read');
-    return { url, description: '' };
+    return { url, description: '', noDescription: false };
   }
   const lines = page.split('\n');
   const range = deps.deepseek.pickDescriptionLines(lines);
-  if (!range) {
-    flags.push('description not found');
-    return { url, description: '' };
-  }
-  return { url, description: selectLines(lines, range.start, range.end) };
+  if (!range) return { url, description: '', noDescription: true };
+  return { url, description: selectLines(lines, range.start, range.end), noDescription: false };
 }
 
 // Handle a list of emails, oldest first, until the deadline. `process(email, existingRows)` returns

@@ -620,5 +620,106 @@ test('findPosting runs inside a find-posting span with the job in, and the URL a
   assert.equal(span.type, 'span');
   assert.deepEqual(span.input, { company: 'Acme', title: 'Data Engineer' });
   // "possible duplicate of row 4" was flagged before the search, so it is not this span's.
-  assert.deepEqual(span.described.output, { url: '', flags: ['no confident matching posting'] });
+  assert.deepEqual(span.described.output, { url: '', flags: ['no confident matching posting'], source: 'search' });
+});
+
+// The posting link from the email: used instead of the search when its page has a job description.
+const LINK = 'https://jobs.example/acme/7';
+const withLink = (overrides = {}) => () => ({ company: 'Acme', title: 'Data Engineer', postingUrl: LINK, ...overrides });
+
+test('a confirmation with a posting link reads that page and does not search', () => {
+  const { deps, calls } = makeDeps({ deepseek: { extractJob: withLink() } });
+  const outcome = processEmail(email, deps);
+  assert.deepEqual(calls, ['classify', `fetchPage:${LINK}`, 'pickDescriptionLines']); // the stand-in extractJob does not record itself
+  assert.equal(outcome.fields.url, LINK);
+  assert.equal(outcome.fields.description, 'About the role\nYou will build pipelines');
+  assert.equal(outcome.fields.needsCheck, '');
+});
+
+test('a posting link whose page cannot be read keeps the link and flags it, without searching', () => {
+  const { deps, calls } = makeDeps({ deepseek: { extractJob: withLink(), fetchPage: (url) => (calls.push(`fetchPage:${url}`), null) } });
+  const outcome = processEmail(email, deps);
+  assert.equal(outcome.fields.url, LINK);
+  assert.equal(outcome.fields.description, '');
+  assert.equal(outcome.fields.needsCheck, 'page could not be read');
+  assert.ok(!ran(calls, 'search'));
+});
+
+test('a posting link whose page has no job description falls back to the search', () => {
+  let picks = 0;
+  const { deps, calls } = makeDeps({
+    deepseek: {
+      extractJob: withLink(),
+      // The email link's page (first read) has no description; the search result's page has one.
+      pickDescriptionLines: () => (calls.push('pickDescriptionLines'), ++picks === 1 ? null : { start: 2, end: 3 }),
+    },
+  });
+  const outcome = processEmail(email, deps);
+  assert.deepEqual(calls, [
+    'classify', `fetchPage:${LINK}`, 'pickDescriptionLines',
+    'search:Acme Data Engineer', 'pickPosting', 'fetchPage:https://jobs.example/acme/1', 'pickDescriptionLines',
+  ]);
+  assert.equal(outcome.fields.url, 'https://jobs.example/acme/1');
+  assert.equal(outcome.fields.description, 'About the role\nYou will build pipelines');
+  assert.equal(outcome.fields.needsCheck, 'email link was not a job posting');
+  const traced = makeDeps({
+    deepseek: { extractJob: withLink(), pickDescriptionLines: () => (++picks % 2 === 1 ? null : { start: 2, end: 3 }) },
+  });
+  const { tracer, events } = recordingTracer();
+  traced.deps.tracer = tracer;
+  processEmail(email, traced.deps);
+  assert.equal(events.find((e) => e.name === 'find-posting').described.output.source, 'search');
+});
+
+test('a posting link is used even when the title is missing', () => {
+  const { deps, calls } = makeDeps({ deepseek: { extractJob: withLink({ title: null }) } });
+  const outcome = processEmail(email, deps);
+  assert.equal(outcome.fields.url, LINK);
+  assert.equal(outcome.fields.description, 'About the role\nYou will build pipelines');
+  assert.equal(outcome.fields.needsCheck, 'title missing');
+  assert.ok(!ran(calls, 'search'));
+});
+
+test('without a title, a posting link with no job description is kept with a flag, and nothing is searched', () => {
+  const { deps, calls } = makeDeps({
+    deepseek: { extractJob: withLink({ title: null }), pickDescriptionLines: () => (calls.push('pickDescriptionLines'), null) },
+  });
+  const outcome = processEmail(email, deps);
+  assert.equal(outcome.fields.url, LINK);
+  assert.equal(outcome.fields.needsCheck, 'title missing; email link page had no job description');
+  assert.ok(!ran(calls, 'search'));
+});
+
+test('a posting link with no job description is kept when the search finds nothing better', () => {
+  const { deps, calls } = makeDeps({
+    deepseek: { extractJob: withLink(), pickDescriptionLines: () => (calls.push('pickDescriptionLines'), null) },
+    jev: { pickPosting: () => (calls.push('pickPosting'), { index: 0, confidence: 0.3, exists: 0.9 }) },
+  });
+  const { tracer, events } = recordingTracer();
+  deps.tracer = tracer;
+  const outcome = processEmail(email, deps);
+  assert.ok(ran(calls, 'search'));
+  assert.equal(outcome.fields.url, LINK);
+  assert.equal(outcome.fields.needsCheck, 'email link page had no job description');
+  assert.equal(events.find((e) => e.name === 'find-posting').described.output.source, 'email');
+});
+
+test('an exact duplicate is still skipped before any page is read, even with a posting link', () => {
+  const { deps, calls } = makeDeps({
+    deepseek: { extractJob: withLink() },
+    existingRows: [{ row: 7, company: 'Acme', title: 'Data Engineer' }],
+  });
+  assert.equal(processEmail(email, deps).action, 'skip');
+  assert.ok(!ran(calls, 'fetchPage'));
+});
+
+test('find-posting records whether the link came from the email or the search', () => {
+  for (const [extractJob, source] of [[withLink(), 'email'], [undefined, 'search']]) {
+    const { deps } = makeDeps({ deepseek: extractJob ? { extractJob } : {} });
+    const { tracer, events } = recordingTracer();
+    deps.tracer = tracer;
+    processEmail(email, deps);
+    assert.equal(events.find((e) => e.name === 'find-posting').described.output.source, source);
+    assert.ok(events.some((e) => e.metadata && e.metadata.posting_source === source), source);
+  }
 });
